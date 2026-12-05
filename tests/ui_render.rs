@@ -202,7 +202,7 @@ fn filter_menu_and_switch_panels() {
     let screen = render(&mut app, 110, 30);
     assert!(has(&screen, "过滤"), "\n{screen}");
     assert!(has(&screen, "已激活"));
-    assert!(has(&screen, "未声明"));
+    assert!(has(&screen, "未激活"));
 
     // Esc 关掉菜单，切到收件人面板
     app.dispatch(Action::Cancel);
@@ -408,8 +408,8 @@ fn audit_exit_code_1_is_findings_not_failure() {
         app.status
     );
     assert!(
-        app.status.contains("未声明"),
-        "状态栏应说清是什么提示：{}",
+        app.status.contains("提示"),
+        "状态栏应说清是什么情况：{}",
         app.status
     );
     assert_eq!(
@@ -418,7 +418,6 @@ fn audit_exit_code_1_is_findings_not_failure() {
         "应该按提示（黄）而不是错误（红）显示"
     );
     let screen = render(&mut app, 120, 34);
-    assert!(has(&screen, "未声明"), "列表里应有 ! 标记：\n{screen}");
     assert!(
         has(&screen, "audit ⚠1") || has(&screen, "⚠1"),
         "状态区应显示提示数：\n{}",

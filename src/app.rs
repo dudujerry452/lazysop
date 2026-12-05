@@ -83,7 +83,6 @@ pub enum Filter {
     Fresh,
     Stale,
     Missing,
-    Undeclared,
 }
 
 impl Filter {
@@ -93,7 +92,6 @@ impl Filter {
             Filter::Fresh => "已激活",
             Filter::Stale => "过期",
             Filter::Missing => "未激活",
-            Filter::Undeclared => "未声明",
         }
     }
     fn matches(self, k: &SecretKey) -> bool {
@@ -102,7 +100,6 @@ impl Filter {
             Filter::Fresh => k.state == KeyState::Fresh,
             Filter::Stale => k.state == KeyState::Stale,
             Filter::Missing => k.state == KeyState::Missing,
-            Filter::Undeclared => k.declared == Some(false),
         }
     }
 }
@@ -488,25 +485,10 @@ impl App {
             return;
         };
         let names = cipher.keys.clone();
-        // 声明状态：audit 明确点名"未声明"的就用它的结论；否则只要这次审计跑过 ① 那一节，
-        // 就说明剩下的键都在 sops.secrets 清单里（① 列的就是差集）。
-        let declared: BTreeMap<String, bool> = names
-            .iter()
-            .map(|n| {
-                (
-                    n.clone(),
-                    self.audit
-                        .declared
-                        .get(n)
-                        .copied()
-                        .unwrap_or(self.audit.declaration_known),
-                )
-            })
-            .collect();
-        self.keys = state::compute(&self.cfg, &names, Some(&self.values), &declared);
+        self.keys = state::compute(&self.cfg, &names, Some(&self.values));
         if self.values.is_empty() {
             // 没有身份：values 为空，state::compute 会把存在的判成 UNKNOWN
-            self.keys = state::compute(&self.cfg, &names, None, &declared);
+            self.keys = state::compute(&self.cfg, &names, None);
         }
     }
 
@@ -565,7 +547,6 @@ impl App {
             &self.cfg,
             std::slice::from_ref(&key.name),
             Some(&self.values),
-            &self.audit.declared,
         );
         if let Some(new) = one.into_iter().next()
             && let Some(slot) = self.keys.iter_mut().find(|k| k.name == key.name)
@@ -655,7 +636,6 @@ impl App {
                     let warnings = report.warnings();
                     self.log_simple("audit", argv, ok, dur, &stderr);
                     self.audit = report;
-                    // audit 里带了"声明状态"，重算 `!` 标记
                     self.recompute_states();
                     let i = self.panel.index();
                     self.sel[i] = self.sel[i].min(
@@ -671,9 +651,7 @@ impl App {
                             "审计发现问题：{failures} 处需要处理（面板 4 看详情）"
                         ));
                     } else if warnings > 0 {
-                        self.status_warn(format!(
-                            "{warnings} 个键未声明（只是提示：不影响解密，只是不会自动装到 /run/secrets）"
-                        ));
+                        self.status_warn(format!("审计有 {warnings} 条提示（面板 4 看详情）"));
                     }
                 }
                 Bg::AuditFailed(e) => {
@@ -1572,25 +1550,7 @@ impl App {
         if names.is_empty() {
             return;
         }
-        let mut detail = vec!["删除会立刻写进文件，没有撤销（可用 git 恢复）".to_string()];
-        let declared: Vec<&String> = names
-            .iter()
-            .filter(|n| {
-                self.keys
-                    .iter()
-                    .any(|k| &k.name == *n && k.declared == Some(true))
-            })
-            .collect();
-        if !declared.is_empty() {
-            detail.push(format!(
-                "这些键在 audit 里是「已声明」的：记得同步删掉声明（N2：TUI 不改 .nix）→ {}",
-                declared
-                    .iter()
-                    .map(|s| s.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ));
-        }
+        let detail = vec!["删除会立刻写进文件，没有撤销（可用 git 恢复）".to_string()];
         let prompt = if names.len() == 1 {
             format!("删除 {}？", names[0])
         } else {
@@ -2048,14 +2008,6 @@ impl App {
             ),
         ]));
         v.push(kv(
-            "声明      ",
-            match k.declared {
-                Some(true) => "✓ 已声明".to_string(),
-                Some(false) => "! 未声明（密文里有，sops.secrets 里没有）".to_string(),
-                None => "? 未知（还没跑审计；在「审计」面板按 r）".to_string(),
-            },
-        ));
-        v.push(kv(
             "副本      ",
             match k.size {
                 Some(b) => format!("{}  ({})", k.path.display(), util::human_bytes(b)),
@@ -2503,7 +2455,6 @@ impl App {
             (Filter::Fresh, "已激活（●）"),
             (Filter::Stale, "过期（◐）"),
             (Filter::Missing, "未激活（○）"),
-            (Filter::Undeclared, "未声明（!）"),
         ];
         Mode::Menu {
             title: "过滤".into(),
@@ -2792,11 +2743,10 @@ mod tests {
             state,
             path: PathBuf::from("/run/secrets/k"),
             size: None,
-            declared: Some(false),
         };
         assert!(Filter::All.matches(&mk(KeyState::Missing)));
         assert!(Filter::Fresh.matches(&mk(KeyState::Fresh)));
-        assert!(Filter::Undeclared.matches(&mk(KeyState::Fresh)));
         assert!(!Filter::Stale.matches(&mk(KeyState::Fresh)));
+        assert!(Filter::Missing.matches(&mk(KeyState::Missing)));
     }
 }

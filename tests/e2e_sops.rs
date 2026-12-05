@@ -332,18 +332,18 @@ fn state_tracks_materialized_copy_content() {
     let names = vec!["alpha_key".to_string(), "beta_key".to_string()];
 
     // 都不存在 → MISSING
-    let keys = state::compute(&cfg, &names, Some(&values), &BTreeMap::new());
+    let keys = state::compute(&cfg, &names, Some(&values));
     assert!(keys.iter().all(|k| k.state == KeyState::Missing));
 
     // 写对 → FRESH
     std::fs::write(env.dir.join("run/alpha_key"), "original-alpha").unwrap();
-    let keys = state::compute(&cfg, &names, Some(&values), &BTreeMap::new());
+    let keys = state::compute(&cfg, &names, Some(&values));
     assert_eq!(keys[0].state, KeyState::Fresh);
     assert_eq!(keys[1].state, KeyState::Missing);
 
     // 字节不同（多一个换行也不行）→ STALE
     std::fs::write(env.dir.join("run/alpha_key"), "original-alpha\n").unwrap();
-    let keys = state::compute(&cfg, &names, Some(&values), &BTreeMap::new());
+    let keys = state::compute(&cfg, &names, Some(&values));
     assert_eq!(
         keys[0].state,
         KeyState::Stale,
@@ -351,7 +351,7 @@ fn state_tracks_materialized_copy_content() {
     );
 
     // 没有身份 → UNKNOWN
-    let keys = state::compute(&cfg, &names, None, &BTreeMap::new());
+    let keys = state::compute(&cfg, &names, None);
     assert_eq!(keys[0].state, KeyState::Unknown);
 }
 

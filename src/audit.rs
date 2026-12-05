@@ -1,21 +1,14 @@
 //! 审计面板（面板 4）：把 `audit.command` 的输出解析成条目（✓/✗/警告）。
 
-use std::collections::BTreeMap;
-
 use crate::model::{AuditItem, AuditKind};
 
 #[derive(Debug, Default, Clone)]
 pub struct AuditReport {
     pub items: Vec<AuditItem>,
-    /// 从 audit 里反推出来的"声明状态"（FR-52 的 `!` 标记就靠它）
-    pub declared: BTreeMap<String, bool>,
     pub raw: String,
     pub ok: bool,
     /// 命令退出码（0 = 没问题；1 = 有发现；2 = 环境/求值错误）
     pub exit: Option<i32>,
-    /// 这次审计里有没有"声明清单"的结论（看到 ① 那一节就算有）。
-    /// ① 列出的是「密文有、声明没有」的键，所以 ① 为空 ⇒ 其余键都在清单里。
-    pub declaration_known: bool,
     pub ran_at: Option<String>,
 }
 
@@ -63,9 +56,7 @@ fn section_severity(section: &str) -> AuditKind {
 
 pub fn parse(text: &str) -> AuditReport {
     let mut items = Vec::new();
-    let mut declared: BTreeMap<String, bool> = BTreeMap::new();
     let mut section = String::new();
-    let mut saw_declaration_section = false;
 
     for line in text.lines() {
         let t = line.trim();
@@ -74,9 +65,6 @@ pub fn parse(text: &str) -> AuditReport {
         }
         if t.starts_with("==") {
             section = t.to_string();
-            if section.contains('①') {
-                saw_declaration_section = true;
-            }
             items.push(AuditItem {
                 kind: AuditKind::Info,
                 text: t.to_string(),
@@ -123,19 +111,6 @@ pub fn parse(text: &str) -> AuditReport {
             None
         };
 
-        if let Some(k) = &key {
-            if section.contains('①') {
-                // ① 孤儿：密文有、没声明
-                declared.insert(k.clone(), false);
-            } else if section.contains('②') {
-                // ② 悬空声明：声明了但密文没有
-                declared.insert(k.clone(), true);
-            } else if section.contains('③') && kind == AuditKind::Ok {
-                // ③ 的 ✓ = 有人引用它；`-` 只是"没人用"，不代表没声明（① 才代表）
-                declared.entry(k.clone()).or_insert(true);
-            }
-        }
-
         items.push(AuditItem {
             kind,
             text: t.to_string(),
@@ -148,11 +123,9 @@ pub fn parse(text: &str) -> AuditReport {
         .any(|i| i.kind == AuditKind::Fail && !i.text.starts_with("结论"));
     AuditReport {
         items,
-        declared,
         raw: text.to_string(),
         ok,
         exit: None,
-        declaration_known: saw_declaration_section,
         ran_at: Some(crate::util::local_hms()),
     }
 }
@@ -197,10 +170,7 @@ mod tests {
         assert!(r.ok);
         assert_eq!(r.failures(), 0);
         assert!(r.items.iter().any(|i| i.text.contains("① 孤儿")));
-        assert_eq!(r.declared.get("deepseek_api_key"), Some(&true));
-        // ③ 里的 `-` 只是"没人引用"，不是"没声明"
-        assert_eq!(r.declared.get("orphan_key"), None);
-        assert!(r.declaration_known, "①「✓ 无」说明声明清单是完整的");
+        assert!(r.items.iter().any(|i| i.text.contains("deepseek_api_key")));
     }
 
     #[test]
@@ -226,18 +196,6 @@ mod tests {
     }
 
     #[test]
-    fn empty_orphan_section_means_everything_is_declared() {
-        let text = "== ① 孤儿（密文有、没声明）==\n   ✓ 无\n== ③ 引用方 ==\n   - lonely_key   ← 无人使用\n";
-        let r = parse(text);
-        assert!(r.declaration_known, "看到 ① 就该知道声明清单是完整的");
-        assert_eq!(
-            r.declared.get("lonely_key"),
-            None,
-            "③ 的 - 只是没人用，不能当成未声明"
-        );
-    }
-
-    #[test]
     fn orphan_is_a_warning_not_an_error() {
         // "密文里有、没在 sops.secrets 里声明"：能用，但不会自动装到 /run/secrets
         let text = "== ① 孤儿（密文有、没声明）==\n   ✗ orphan_key\n结论：✗ 有问题\n";
@@ -245,13 +203,12 @@ mod tests {
         assert_eq!(r.warnings(), 1);
         assert_eq!(r.failures(), 0);
         assert!(r.ok, "只有提示时不该算失败");
-        assert_eq!(r.declared.get("orphan_key"), Some(&false));
     }
 
     #[test]
-    fn dangling_declaration_is_an_error() {
-        // 声明了、密文里却没有 → 激活一定会失败
-        let text = "== ② 悬空声明（声明了、密文没有）==\n   ✗ ghost_key\n结论：✗ 有问题\n";
+    fn a_failed_check_is_an_error() {
+        // 悬空引用 / 明文泄漏这类，是真错误
+        let text = "== ② 悬空引用（引用了、密文没有）==\n   ✗ ghost_key\n结论：✗ 有问题\n";
         let r = parse(text);
         assert_eq!(r.failures(), 1);
         assert_eq!(r.warnings(), 0);

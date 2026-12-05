@@ -130,12 +130,6 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
             Style::default().fg(Theme::INFO),
         ));
     }
-    if s.undeclared > 0 {
-        l2.push(Span::styled(
-            format!("!{}未声明 ", s.undeclared),
-            Style::default().fg(Theme::WARN),
-        ));
-    }
     if app.audit.failures() > 0 {
         l2.push(Span::styled(
             format!("audit ✗{} ", app.audit.failures()),
@@ -347,10 +341,6 @@ fn list_lines(app: &App, width: usize) -> Vec<Line<'static>> {
                     pad(&k.name, width.saturating_sub(3)),
                     text_style(selected, marked),
                 ));
-                if k.flag() == "!" {
-                    // 未声明只是提示（不声明也能解密），用黄色
-                    spans.push(Span::styled("!", Style::default().fg(Theme::WARN)));
-                }
                 out.push(Line::from(spans));
             }
         }

@@ -54,18 +54,6 @@ pub struct SecretKey {
     pub path: PathBuf,
     /// 磁盘上那份副本的字节数（存在时）
     pub size: Option<u64>,
-    /// 外部声明里有没有它：`Some(true)` 已声明 / `Some(false)` 未声明（audit 报孤儿）/ `None` 未知
-    pub declared: Option<bool>,
-}
-
-impl SecretKey {
-    /// `!` = audit 说"密文里有、没人声明"
-    pub fn flag(&self) -> &'static str {
-        match self.declared {
-            Some(false) => "!",
-            _ => " ",
-        }
-    }
 }
 
 /// 面板（对应 lazygit 的 5 个 tab）
@@ -183,7 +171,6 @@ pub struct Summary {
     pub stale: usize,
     pub missing: usize,
     pub unknown: usize,
-    pub undeclared: usize,
 }
 
 impl Summary {
@@ -195,9 +182,6 @@ impl Summary {
                 KeyState::Stale => s.stale += 1,
                 KeyState::Missing => s.missing += 1,
                 KeyState::Unknown => s.unknown += 1,
-            }
-            if k.declared == Some(false) {
-                s.undeclared += 1;
             }
         }
         s

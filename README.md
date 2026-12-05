@@ -82,46 +82,19 @@ M1–M6 已实现（不是骨架，能对真实 secrets 文件跑）：
    `audit.command`（脚本自己跑 `git rev-parse` 和 `nix eval .#…`）、`history.command`、
    `activate.command`、`:` shell 都以它为 cwd。
 
-### 审计怎么判「声明」和「引用」
+### 审计面板是什么
 
-TUI 自己不理解 Nix。它只做两件事：跑 `audit.command`、把 stdout 解析成条目。
+`audit.command` 是**你自己提供的一条外部命令**（默认指向 `~/nixos/scripts/sops-audit.sh`），
+lazysop 只负责：在 `workdir` 下跑它、把 stdout 按 `✓ / ✗ / - / ==节==` 解析成条目、显示在
+面板 4 里，让你能过滤、看详情、复制。它不检查任何"声明"——那是脚本自己的事。
 
-**声明**（`audit.rs::parse` 里的 `declared`）来自审计脚本里的这一行：
+严重性按小节决定（脚本输出里的 `== ① …`）：
+- ① 类小节：提示（黄 `!`、状态区 `audit ⚠N`）
+- 其他小节里的 `✗`：错误（红 `✗`、状态区 `audit ✗N`）
+- 退出码 0 = 一致、1 = 有发现、2 = 环境错误；1 会照常解析，2 才当命令失败。
 
-```bash
-nix eval --json ".#nixosConfigurations.$HOST.config.sops.secrets" --apply 'builtins.attrNames'
-```
-
-也就是把 **NixOS 侧 `sops.secrets` 这个 attrset 的键名**当"声明清单"，再和密文的顶层键
-（`grep -E '^[a-z0-9_]+:'`）做集合差：只在一侧出现的就分别报"孤儿 / 悬空声明"。
-
-**引用**是纯文本 grep，没有语义分析：
-
-```bash
-# 仓库内：.nix 文件里出现 /run/secrets/<k> 或 sops.secrets.<k>（注释也算）
-grep -rn --include=*.nix -oE '/run/secrets/[A-Za-z0-9_.-]+|sops\.secrets\."?[A-Za-z0-9_-]+' .
-# 仓库外：脚本里写死的一份路径清单
-outside=("$HOME/.zshrc_ext" "$HOME/.zshenv" "$HOME/.zprofile" "$HOME/.profile" "$HOME/.bashrc")
-outside+=("$HOME/.config/systemd/user")
-```
-
-所以 `.zshrc_ext` 之所以出现在"引用方"那一列，是因为它就在上面这个数组里，而且文件里
-确实有一行 `export ANTHROPIC_API_KEY=$(cat /run/secrets/anthropic_api_key)`。想让别的地方
-也算"引用"，把路径加进这个数组（或改成扫描整个 `~/.config`）。
-
-### 声明不是必需的（严重性怎么分）
-
-`~/nixos` 侧已经把 `sops.secrets` 改成**从密文自动派生**（`common/sops/default.nix` 里读文件
-列顶层键），所以：
-
-- 密文里新增一个键 → 只要文件是被 git 跟踪的（新建文件要先 `git add`），rebuild 就会把它解到
-  `/run/secrets/<key>`，**不需要再改任何 Nix 代码**，也不需要"声明"这一步；
-- 因此"未声明"只是**提示**（黄色 `!` / 状态区 `audit ⚠N`），不是错误：不声明也能 `sops -d` 解出来；
-- 真正的**错误**只有三种：② 悬空声明（声明了但密文没有 → 激活会失败）、
-  ④ 悬空引用（代码引用了但密文没有 → 运行期缺文件）、⑤ 明文泄漏。
-
-对应地，审计脚本的退出码是 0=一致 / 1=有发现 / 2=环境错误，TUI 会把 1 当"有发现"照常解析，
-并按小节 ①→提示、②④⑤→错误来上色。
+**声明的概念已经从 lazysop 里去掉了**：`~/nixos` 的 `sops.secrets` 现在由密文自动派生，
+密文里有的键 rebuild 后都会出现在 `/run/secrets`，不需要在任何地方再写一遍名字。
 
 ### 已知取舍（对应需求书 §11 的开放问题）
 
