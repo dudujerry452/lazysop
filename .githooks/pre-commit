@@ -1,0 +1,23 @@
+#!/usr/bin/env sh
+# 提交前格式校验：只检查被 staged 的文件（treefmt 会按项目配置选 formatter）。
+# 通过 `just hooks` 启用（git config core.hooksPath .githooks）。
+set -eu
+
+command -v nix >/dev/null 2>&1 || {
+  echo "pre-commit: 没有 nix，跳过格式校验" >&2
+  exit 0
+}
+
+files=$(git diff --cached --name-only --diff-filter=ACM)
+[ -n "$files" ] || exit 0
+
+# 只把 task 关心得上的扩展名交给 treefmt
+selected=$(printf '%s\n' "$files" | grep -E '\.(rs|nix|toml)$' || true)
+[ -n "$selected" ] || exit 0
+
+# shellcheck disable=SC2086
+if ! nix fmt -- --fail-on-change --no-cache $selected; then
+  echo "" >&2
+  echo "pre-commit: 有文件格式不对。先跑 \`nix fmt\` 再提交（或 git commit --no-verify 跳过）。" >&2
+  exit 1
+fi

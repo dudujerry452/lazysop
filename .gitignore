@@ -1,0 +1,22 @@
+# Rust
+/target
+**/*.rs.bk
+
+# Nix
+result
+result-*
+.direnv
+
+# 编辑器
+.idea/
+.vscode/
+*.swp
+
+# 本地覆盖与临时物
+*.local.toml
+/config/config.toml
+
+# 安全相关：绝不入库的明文/身份残留（需求书 C4 / INV-6）
+*.age-key
+keys.txt
+mnemonic-*.txt

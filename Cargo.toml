@@ -1,0 +1,21 @@
+[package]
+name = "lazysop"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+description = "lazygit 的皮，sops 的芯 —— sops + age 的 TUI"
+license = "MIT"
+publish = false
+
+[dependencies]
+anyhow = "1"
+crossterm = "0.29"
+libc = "0.2"
+ratatui = "0.30"
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+toml = "1"
+
+[profile.release]
+lto = "thin"
+strip = true

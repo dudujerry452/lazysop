@@ -1,0 +1,50 @@
+# lazysop 配置样例（需求书 §6）
+#
+# 真实文件由外部生成，TUI 只读不写（C2）：
+#   $XDG_CONFIG_HOME/lazysop/config.toml  (默认 ~/.config/lazysop/config.toml)
+# 这份样例是给开发和手测用的，路径按自己的仓库改；不要提交真实路径以外的私密内容。
+
+[sops]
+file = "/path/to/secrets.yaml" # 唯一必填项
+workdir = "/path/to/repo"      # 子进程 cwd（F4：sops set 需要 creation rules）
+
+# 身份候选，按顺序尝试，第一个能解密的胜出；全部失败 → 只读模式
+[[sops.identity]]
+name = "personal"
+command = "ssh-to-age -private-key -i ~/.ssh/id_ed25519" # stdout 即 age 身份（F5/F6）
+
+[[sops.identity]]
+name = "master"
+file = "~/.config/age/master.key"
+
+[state]
+materialized = "/run/secrets/{key}" # {key} 占位；不支持列目录（F9）
+compare = "content"                 # content | existence
+refresh_interval_sec = 0            # 0 = 只在手动/钩子后刷新
+
+[recipients] # 纯展示用别名
+# example = "age1..."
+
+[activate] # 不透明命令；TUI 只执行、拿退出码与输出（C3）
+command = "true" # 样例：不做任何事，避免误触发
+timeout = 1800
+confirm = true
+
+[audit] # 不透明命令；输出当诊断文本渲染
+command = "true"
+timeout = 120
+
+[history] # 历史面板（可选）
+enable = false
+command = "git log --oneline -n 100 -- secrets.yaml"
+
+[recovery]
+mode = "builtin"             # builtin | command
+command = ""
+workdir = "/dev/shm/lazysop" # 临时文件唯一允许的落点（C4）
+
+[ui]
+show_command_log = true
+confirm_on_quit = true
+clipboard_clear_sec = 30
+reveal_requires_confirm = true

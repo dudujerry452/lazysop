@@ -1,0 +1,13 @@
+* text=auto eol=lf
+
+*.rs      text eol=lf
+*.toml    text eol=lf
+*.nix     text eol=lf
+*.md      text eol=lf
+*.yml     text eol=lf
+*.yaml    text eol=lf
+*.json    text eol=lf
+*.sh      text eol=lf diff=shell
+
+# 密文 YAML 不要被差异工具误判编码/换行
+secrets/**/*.yaml text eol=lf
