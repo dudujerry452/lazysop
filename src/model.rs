@@ -154,7 +154,10 @@ pub fn short_key(k: &str) -> String {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum AuditKind {
     Ok,
+    /// 真的有问题（会导致激活失败 / 泄漏）
     Fail,
+    /// 只是提示（例如"密文里有、没声明"——不声明也能用，只是没人自动用它）
+    Warn,
     Info,
 }
 

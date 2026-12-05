@@ -11,7 +11,7 @@ pub use crate::theme::Theme;
 use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
 
-use crate::app::{App, Filter, Focus, InputKind, Mode, ScreenMode};
+use crate::app::{App, Filter, Focus, InputKind, Mode, ScreenMode, StatusKind};
 use crate::keymap::{self, Ctx};
 use crate::model::{AuditKind, Panel};
 use crate::util;
@@ -133,13 +133,18 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
     if s.undeclared > 0 {
         l2.push(Span::styled(
             format!("!{}未声明 ", s.undeclared),
-            Style::default().fg(Theme::ERR),
+            Style::default().fg(Theme::WARN),
         ));
     }
     if app.audit.failures() > 0 {
         l2.push(Span::styled(
             format!("audit ✗{} ", app.audit.failures()),
             Style::default().fg(Theme::ERR),
+        ));
+    } else if app.audit.warnings() > 0 {
+        l2.push(Span::styled(
+            format!("audit ⚠{} ", app.audit.warnings()),
+            Style::default().fg(Theme::WARN),
         ));
     }
     right_align(
@@ -189,10 +194,11 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
         l3.push(Span::styled("   ", Theme::label()));
         l3.push(Span::styled(
             app.status.clone(),
-            Style::default().fg(if app.status_bad {
-                Theme::ERR
-            } else {
-                Theme::TEXT
+            Style::default().fg(match app.status_kind {
+                StatusKind::Info => Theme::TEXT,
+                StatusKind::Ok => Theme::OK,
+                StatusKind::Warn => Theme::WARN,
+                StatusKind::Err => Theme::ERR,
             }),
         ));
     }
@@ -292,10 +298,15 @@ fn list_title(app: &App) -> String {
         Panel::Recipients => format!("{}", app.recipients.len()),
         Panel::History => format!("{}", app.history.len()),
         Panel::Audit => format!(
-            "{}{}",
+            "{}{}{}",
             app.audit.items.len(),
             if app.audit.failures() > 0 {
                 format!(" ✗{}", app.audit.failures())
+            } else {
+                String::new()
+            },
+            if app.audit.warnings() > 0 {
+                format!(" ⚠{}", app.audit.warnings())
             } else {
                 String::new()
             }
@@ -337,7 +348,8 @@ fn list_lines(app: &App, width: usize) -> Vec<Line<'static>> {
                     text_style(selected, marked),
                 ));
                 if k.flag() == "!" {
-                    spans.push(Span::styled("!", Style::default().fg(Theme::ERR)));
+                    // 未声明只是提示（不声明也能解密），用黄色
+                    spans.push(Span::styled("!", Style::default().fg(Theme::WARN)));
                 }
                 out.push(Line::from(spans));
             }
@@ -405,6 +417,7 @@ fn list_lines(app: &App, width: usize) -> Vec<Line<'static>> {
                 let (sym, color) = match item.kind {
                     AuditKind::Ok => ("✓", Theme::OK),
                     AuditKind::Fail => ("✗", Theme::ERR),
+                    AuditKind::Warn => ("!", Theme::WARN),
                     AuditKind::Info => ("·", Theme::DIM),
                 };
                 let mut spans = gutter(

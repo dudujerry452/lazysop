@@ -37,6 +37,15 @@ pub enum Focus {
     Log,
 }
 
+/// 状态栏第三行右边那句提示的语气
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum StatusKind {
+    Info,
+    Ok,
+    Warn,
+    Err,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ScreenMode {
     Normal,
@@ -300,7 +309,7 @@ pub struct App {
     pub screen: ScreenMode,
 
     pub status: String,
-    pub status_bad: bool,
+    pub status_kind: StatusKind,
     pub last_activate: Option<(String, bool)>,
     pub git_dirty: bool,
     pub quit: bool,
@@ -356,7 +365,7 @@ impl App {
             mode: Mode::Normal,
             screen: ScreenMode::Normal,
             status: String::new(),
-            status_bad: false,
+            status_kind: StatusKind::Info,
             last_activate: None,
             git_dirty: false,
             quit: false,
@@ -469,7 +478,7 @@ impl App {
         self.refresh_git();
         self.sel[0] = self.sel[0].min(self.visible_keys().len().saturating_sub(1));
         self.status = self.status_line();
-        self.status_bad = false;
+        self.status_kind = StatusKind::Info;
         self.build_main();
     }
 
@@ -570,8 +579,8 @@ impl App {
                     // 审计脚本的约定：0 = 一致，1 = 有发现，2 = 环境/求值错误。
                     // 有发现时照样解析输出——"新加的键还没声明"就是退出码 1。
                     let mut report = audit::parse(&o.stdout);
-                    let findings = !report.items.is_empty() && !report.ok;
-                    if o.ok() || (o.code == Some(1) && findings) {
+                    let usable = !report.items.is_empty();
+                    if o.ok() || (o.code == Some(1) && usable) {
                         report.exit = o.code;
                         let _ = tx.send(Bg::Audit {
                             report,
@@ -627,8 +636,8 @@ impl App {
                         self.cfg.audit.command.clone(),
                     ];
                     let ok = report.ok;
-                    let undeclared = report.declared.values().filter(|v| !**v).count();
                     let failures = report.failures();
+                    let warnings = report.warnings();
                     self.log_simple("audit", argv, ok, dur, &stderr);
                     self.audit = report;
                     // audit 里带了"声明状态"，重算 `!` 标记
@@ -641,13 +650,15 @@ impl App {
                             .saturating_sub(1),
                     );
                     self.status = self.status_line();
-                    if !ok {
-                        let detail = if undeclared > 0 {
-                            format!("{undeclared} 个键还没在 sops.secrets 里声明")
-                        } else {
-                            format!("{failures} 处不一致")
-                        };
-                        self.status_err(format!("审计发现问题：{detail}（面板 4 看详情）"));
+                    self.status_kind = StatusKind::Info;
+                    if failures > 0 {
+                        self.status_err(format!(
+                            "审计发现问题：{failures} 处需要处理（面板 4 看详情）"
+                        ));
+                    } else if warnings > 0 {
+                        self.status_warn(format!(
+                            "{warnings} 个键未声明（只是提示：不影响解密，只是不会自动装到 /run/secrets）"
+                        ));
                     }
                 }
                 Bg::AuditFailed(e) => {
@@ -1296,13 +1307,17 @@ impl App {
 
     fn status_ok(&mut self, s: &str) {
         self.status = format!("{} · {}", s, util::local_hms());
-        self.status_bad = false;
+        self.status_kind = StatusKind::Ok;
+    }
+
+    fn status_warn(&mut self, s: impl Into<String>) {
+        self.status = s.into();
+        self.status_kind = StatusKind::Warn;
     }
 
     fn status_err(&mut self, s: impl Into<String>) {
-        let s = s.into();
-        self.status = s;
-        self.status_bad = true;
+        self.status = s.into();
+        self.status_kind = StatusKind::Err;
     }
 
     /// 状态区第三行右侧的提示（只在有话说时出现）
@@ -1342,7 +1357,7 @@ impl App {
                         String::new()
                     }
                 );
-                self.status_bad = false;
+                self.status_kind = StatusKind::Ok;
             }
             Err(e) => self.status_err(e),
         }
@@ -2265,7 +2280,8 @@ impl App {
                     match item.kind {
                         AuditKind::Ok => "✓ ",
                         AuditKind::Fail => "✗ ",
-                        AuditKind::Info => "- ",
+                        AuditKind::Warn => "! ",
+                        AuditKind::Info => "· ",
                     },
                     Style::default().fg(audit_color(item.kind)),
                 ),
@@ -2710,6 +2726,7 @@ fn audit_color(k: AuditKind) -> Color {
     match k {
         AuditKind::Ok => Color::Green,
         AuditKind::Fail => Color::Red,
+        AuditKind::Warn => Color::Yellow,
         AuditKind::Info => Color::Gray,
     }
 }

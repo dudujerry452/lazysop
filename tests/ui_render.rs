@@ -397,7 +397,10 @@ fn audit_exit_code_1_is_findings_not_failure() {
         app.status,
         app.audit.raw
     );
-    assert!(!app.audit.ok);
+    // 孤儿（密文有、没声明）只是提示：不声明也能解密，只是不会自动装到 /run/secrets
+    assert!(app.audit.ok, "只有提示时不该算失败");
+    assert_eq!(app.audit.warnings(), 1);
+    assert_eq!(app.audit.failures(), 0);
     assert_eq!(app.audit.exit, Some(1));
     assert!(
         !app.status.contains("失败"),
@@ -405,12 +408,22 @@ fn audit_exit_code_1_is_findings_not_failure() {
         app.status
     );
     assert!(
-        app.status.contains("未声明") || app.status.contains("问题"),
-        "状态栏应说清是什么问题：{}",
+        app.status.contains("未声明"),
+        "状态栏应说清是什么提示：{}",
         app.status
+    );
+    assert_eq!(
+        app.status_kind,
+        lazysop::app::StatusKind::Warn,
+        "应该按提示（黄）而不是错误（红）显示"
     );
     let screen = render(&mut app, 120, 34);
     assert!(has(&screen, "未声明"), "列表里应有 ! 标记：\n{screen}");
+    assert!(
+        has(&screen, "audit ⚠1") || has(&screen, "⚠1"),
+        "状态区应显示提示数：\n{}",
+        screen.lines().take(2).collect::<Vec<_>>().join("\n")
+    );
 }
 
 #[test]

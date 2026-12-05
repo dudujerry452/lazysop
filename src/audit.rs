@@ -25,12 +25,36 @@ impl AuditReport {
             .count()
     }
 
+    /// 只是提示、不算错的条目
+    pub fn warnings(&self) -> usize {
+        self.items
+            .iter()
+            .filter(|i| i.kind == AuditKind::Warn)
+            .count()
+    }
+
     /// 面板里显示哪些条目
     pub fn visible(&self, only_failures: bool) -> Vec<&AuditItem> {
         self.items
             .iter()
             .filter(|i| !only_failures || i.kind == AuditKind::Fail)
             .collect()
+    }
+}
+
+/// 审计脚本的小节 → 该小节里 `✗` 的严重性。
+///
+/// 依据 `scripts/sops-audit.sh` 的语义：
+///   ① 孤儿（密文有、没声明）      → **提示**：不声明也能解密，只是不会自动装到 /run/secrets
+///   ② 悬空声明（声明了、密文没有） → 错误：激活会失败
+///   ③ 引用方（谁引用了它）        → 只是信息
+///   ④ 悬空引用（代码引用、密文没有）→ 错误：运行期会缺文件
+///   ⑤ 明文泄漏                    → 错误
+fn section_severity(section: &str) -> AuditKind {
+    if section.contains('①') {
+        AuditKind::Warn
+    } else {
+        AuditKind::Fail
     }
 }
 
@@ -69,7 +93,7 @@ pub fn parse(text: &str) -> AuditReport {
         let (kind, rest) = if let Some(r) = t.strip_prefix('✓') {
             (AuditKind::Ok, r)
         } else if let Some(r) = t.strip_prefix('✗') {
-            (AuditKind::Fail, r)
+            (section_severity(&section), r)
         } else if let Some(r) = t.strip_prefix('-') {
             (AuditKind::Info, r)
         } else {
@@ -112,7 +136,9 @@ pub fn parse(text: &str) -> AuditReport {
         });
     }
 
-    let ok = !items.iter().any(|i| i.kind == AuditKind::Fail);
+    let ok = !items
+        .iter()
+        .any(|i| i.kind == AuditKind::Fail && !i.text.starts_with("结论"));
     AuditReport {
         items,
         declared,
@@ -177,24 +203,52 @@ mod tests {
     }
 
     #[test]
-    fn failure_lines_keep_key_names() {
+    fn finding_lines_keep_key_names() {
         let text = "== ① 孤儿（密文有、没声明）==\n   ✗ orphan_a\n   ✗ orphan_b\n";
         let r = parse(text);
         let keys: Vec<&str> = r
             .items
             .iter()
-            .filter(|i| i.kind == AuditKind::Fail)
+            .filter(|i| i.kind == AuditKind::Warn)
             .filter_map(|i| i.key.as_deref())
             .collect();
         assert_eq!(keys, vec!["orphan_a", "orphan_b"]);
     }
 
     #[test]
-    fn detects_failures() {
+    fn orphan_is_a_warning_not_an_error() {
+        // "密文里有、没在 sops.secrets 里声明"：能用，但不会自动装到 /run/secrets
         let text = "== ① 孤儿（密文有、没声明）==\n   ✗ orphan_key\n结论：✗ 有问题\n";
+        let r = parse(text);
+        assert_eq!(r.warnings(), 1);
+        assert_eq!(r.failures(), 0);
+        assert!(r.ok, "只有提示时不该算失败");
+        assert_eq!(r.declared.get("orphan_key"), Some(&false));
+    }
+
+    #[test]
+    fn dangling_declaration_is_an_error() {
+        // 声明了、密文里却没有 → 激活一定会失败
+        let text = "== ② 悬空声明（声明了、密文没有）==\n   ✗ ghost_key\n结论：✗ 有问题\n";
+        let r = parse(text);
+        assert_eq!(r.failures(), 1);
+        assert_eq!(r.warnings(), 0);
+        assert!(!r.ok);
+    }
+
+    #[test]
+    fn plaintext_leak_is_an_error() {
+        let text = "== ⑤ 明文泄漏 ==\n   ✗ 以下文件里出现了明文值：\n      README.md\n";
+        let r = parse(text);
+        assert!(!r.ok);
+        assert!(r.failures() >= 1);
+    }
+
+    #[test]
+    fn dangling_reference_is_an_error() {
+        let text = "== ④ 悬空引用（引用 /run/secrets/<x>，但密文里没有 x）==\n   ✗ nope_key\n";
         let r = parse(text);
         assert!(!r.ok);
         assert_eq!(r.failures(), 1);
-        assert_eq!(r.declared.get("orphan_key"), Some(&false));
     }
 }
