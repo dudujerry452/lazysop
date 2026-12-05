@@ -201,6 +201,21 @@ mod tests {
     }
 
     #[test]
+    fn value_shapes_are_normalised() {
+        let m = parse_values(
+            r#"{"s":"中文值","empty":"","n":null,"f":1.5,"obj":{"a":1},"arr":[1,2],"b":false}"#,
+        )
+        .unwrap();
+        assert_eq!(m["s"], "中文值");
+        assert_eq!(m["empty"], "");
+        assert_eq!(m["n"], "null");
+        assert_eq!(m["f"], "1.5");
+        assert_eq!(m["obj"], r#"{"a":1}"#);
+        assert_eq!(m["arr"], "[1,2]");
+        assert_eq!(m["b"], "false");
+    }
+
+    #[test]
     fn rejects_non_object() {
         assert!(parse_values("[1,2]").is_err());
     }

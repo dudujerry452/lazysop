@@ -360,6 +360,72 @@ mod tests {
     }
 
     #[test]
+    fn parses_custom_commands_and_identities() {
+        let toml = r#"
+[sops]
+file = "/x/secrets.yaml"
+workdir = "/x"
+[[sops.identity]]
+name = "a"
+command = "ssh-to-age -private-key -i k"
+[[sops.identity]]
+name = "b"
+file = "~/.config/age/master.key"
+[[custom_commands]]
+key = "Z"
+description = "lint"
+command = "echo hi"
+context = "secrets"
+[activate]
+command = "true"
+[ui]
+clipboard_clear_sec = 5
+"#;
+        let cfg: Config = toml::from_str(toml).unwrap();
+        assert_eq!(cfg.sops.identity.len(), 2);
+        assert_eq!(cfg.sops.identity[1].file, "~/.config/age/master.key");
+        assert_eq!(cfg.custom_commands.len(), 1);
+        assert_eq!(cfg.custom_commands[0].key, "Z");
+        assert_eq!(cfg.custom_commands[0].context, "secrets");
+        assert_eq!(cfg.ui.clipboard_clear_sec, 5);
+        // 没写的字段走默认值
+        assert_eq!(cfg.state.compare, "content");
+        assert!(!cfg.history.enable);
+        assert!(
+            validate(&cfg).is_empty(),
+            "校验不该报错：{:?}",
+            validate(&cfg)
+        );
+    }
+
+    #[test]
+    fn validation_catches_common_mistakes() {
+        let mut cfg = Config::default();
+        cfg.sops.file = "".into();
+        cfg.sops.workdir = "".into();
+        cfg.state.materialized = "/run/secrets/key".into();
+        cfg.state.compare = "hash".into();
+        let problems = validate(&cfg);
+        assert!(problems.iter().any(|p| p.contains("sops.file")));
+        assert!(problems.iter().any(|p| p.contains("workdir")));
+        assert!(problems.iter().any(|p| p.contains("{key}")));
+        assert!(problems.iter().any(|p| p.contains("hash")));
+        assert!(problems.iter().any(|p| p.contains("identity")));
+    }
+
+    #[test]
+    fn file_rel_is_relative_to_workdir() {
+        let mut cfg = Config::default();
+        cfg.sops.file = "/repo/secrets/secrets.yaml".into();
+        cfg.sops.workdir = "/repo".into();
+        assert_eq!(cfg.file_rel(), "secrets/secrets.yaml");
+
+        // 文件不在 workdir 里就退回绝对路径
+        cfg.sops.file = "/other/x.yaml".into();
+        assert_eq!(cfg.file_rel(), "/other/x.yaml");
+    }
+
+    #[test]
     fn defaults_are_valid_enough() {
         let l = load(Some(PathBuf::from("/nonexistent/nope.toml")));
         assert_eq!(l.source, Source::Missing);

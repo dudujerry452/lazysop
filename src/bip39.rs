@@ -106,8 +106,14 @@ pub fn from_entropy(entropy: &[u8]) -> String {
         .join(" ")
 }
 
-/// 24 词 → age 身份（`AGE-SECRET-KEY-1…`）
+/// 24 词 → age 身份（`AGE-SECRET-KEY-1…`）。
+/// age 身份固定 32 字节，所以只接受 24 词（F17：256 bit 熵 + 8 bit 校验）。
 pub fn age_identity_from_mnemonic(mnemonic: &str) -> Result<String, MnemonicError> {
+    if mnemonic.split_whitespace().count() != 24 {
+        return Err(MnemonicError::WrongCount(
+            mnemonic.split_whitespace().count(),
+        ));
+    }
     let entropy = to_entropy(mnemonic)?;
     Ok(bech32_encode("age-secret-key-", &entropy))
 }
@@ -328,6 +334,16 @@ mod tests {
             "AGE-SECRET-KEY-1QQQSYQCYQ5RQWZQFPG9SCRGWPUGPZYSNZS23V9CCRYDPK8QARC0SWRYDWG"
         );
         assert_eq!(bech32_decode_secret(&ident).unwrap(), entropy);
+    }
+
+    #[test]
+    fn age_identity_requires_24_words() {
+        let twelve = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+        assert_eq!(to_entropy(twelve).unwrap(), vec![0u8; 16]);
+        assert_eq!(
+            age_identity_from_mnemonic(twelve),
+            Err(MnemonicError::WrongCount(12))
+        );
     }
 
     #[test]

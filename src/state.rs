@@ -96,4 +96,20 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn existence_mode_only_checks_presence() {
+        let dir = std::path::PathBuf::from("/dev/shm/lazysop-state-exist");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("there"), b"anything").unwrap();
+
+        let mut cfg = cfg_for(&dir);
+        cfg.state.compare = "existence".into();
+        let keys = vec!["there".to_string(), "absent".to_string()];
+        let out = compute(&cfg, &keys, None, &BTreeMap::new());
+        assert_eq!(out[0].state, KeyState::Unknown, "存在但没法比对");
+        assert_eq!(out[1].state, KeyState::Missing);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

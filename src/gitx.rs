@@ -102,6 +102,97 @@ fn key_of_line(line: &str) -> Option<String> {
 mod tests {
     use super::*;
 
+    fn temp_repo(tag: &str) -> Option<std::path::PathBuf> {
+        crate::proc::which("git")?;
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()?
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("lazysop-git-{tag}-{nanos}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).ok()?;
+        crate::proc::Cmd::new("git")
+            .cwd(&dir)
+            .args(["init", "-q", "."])
+            .run()
+            .ok()?;
+        Some(dir)
+    }
+
+    fn commit(dir: &std::path::Path, msg: &str) {
+        let _ = crate::proc::Cmd::new("git")
+            .cwd(dir)
+            .args(["add", "-A"])
+            .run();
+        let _ = crate::proc::Cmd::new("git")
+            .cwd(dir)
+            .args([
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "commit",
+                "-qm",
+                msg,
+            ])
+            .run();
+    }
+
+    #[test]
+    fn dirty_tracks_uncommitted_changes() {
+        let Some(dir) = temp_repo("dirty") else {
+            return;
+        };
+        std::fs::write(dir.join("s.yaml"), "a: ENC[x]\n").unwrap();
+        commit(&dir, "init");
+        assert!(!dirty(&dir, "s.yaml"), "刚提交应该是 clean");
+
+        std::fs::write(dir.join("s.yaml"), "a: ENC[y]\n").unwrap();
+        assert!(dirty(&dir, "s.yaml"), "改了文件应该是 dirty");
+        assert!(!dirty(&dir, "other.yaml"), "别的文件不受影响");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn changed_keys_reads_git_show() {
+        let Some(dir) = temp_repo("changed") else {
+            return;
+        };
+        std::fs::write(
+            dir.join("s.yaml"),
+            "old_key: ENC[a]\nkeep_key: ENC[b]\nsops:\n    version: 3.12.0\n",
+        )
+        .unwrap();
+        commit(&dir, "one");
+        std::fs::write(
+            dir.join("s.yaml"),
+            "keep_key: ENC[b]\nnew_key: ENC[c]\nsops:\n    version: 3.12.0\n",
+        )
+        .unwrap();
+        commit(&dir, "two");
+
+        let (added, removed) = changed_keys(&dir, "s.yaml", "HEAD");
+        assert_eq!(added, vec!["new_key"]);
+        assert_eq!(removed, vec!["old_key"]);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn history_parses_sha_and_subject() {
+        let Some(dir) = temp_repo("history") else {
+            return;
+        };
+        std::fs::write(dir.join("s.yaml"), "a: ENC[x]\n").unwrap();
+        commit(&dir, "第一次提交");
+        let commits = history(&dir, "git log --oneline -n 5");
+        assert_eq!(commits.len(), 1, "应该只有一条提交");
+        assert_eq!(commits[0].sha.len(), 7);
+        assert!(commits[0].subject.contains("第一次提交"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn extracts_key_names_only() {
         let line = "deepseek_api_key: ENC[AES256_GCM,data:abc=,type:str]";

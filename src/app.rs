@@ -27,6 +27,7 @@ use crate::proc::{Cmd, Out};
 use crate::shm;
 use crate::sops::{self, OpError, Sops};
 use crate::state;
+use crate::theme::Theme;
 use crate::util;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -303,6 +304,8 @@ pub struct App {
     pub last_activate: Option<(String, bool)>,
     pub git_dirty: bool,
     pub quit: bool,
+    /// 剪贴板还有多久自动清空（INV-5 的可视化）
+    pub clipboard_until: Option<std::time::Instant>,
 
     pub tx: Sender<Bg>,
     pub rx: Receiver<Bg>,
@@ -312,6 +315,8 @@ pub struct App {
     pub list_height: usize,
     pub main_height: usize,
     pub log_height: usize,
+    /// 主面板可视宽度（ui 每帧回写，用于画分隔线 / 折行）
+    pub main_width: usize,
 }
 
 impl App {
@@ -355,12 +360,14 @@ impl App {
             last_activate: None,
             git_dirty: false,
             quit: false,
+            clipboard_until: None,
             tx,
             rx,
             shell_op: None,
             list_height: 10,
             main_height: 10,
             log_height: 6,
+            main_width: 80,
         };
         app.log.visible = app.cfg.ui.show_command_log;
         app.reload_all(true);
@@ -1304,6 +1311,12 @@ impl App {
         );
         match result {
             Ok(tool) => {
+                let secs = self.cfg.ui.clipboard_clear_sec;
+                self.clipboard_until = if secs > 0 {
+                    Some(std::time::Instant::now() + std::time::Duration::from_secs(secs))
+                } else {
+                    None
+                };
                 std::thread::sleep(std::time::Duration::from_millis(30));
                 self.status = format!(
                     "已复制{what}（{tool}{}）",
@@ -1715,7 +1728,7 @@ impl App {
         self.log.push(Entry {
             title: title.to_string(),
             argv: argv_masked,
-            code: if ok { Some(0) } else { None },
+            code: Some(if ok { 0 } else { 1 }),
             timed_out: false,
             dur,
             stderr_tail: crate::proc::tail_lines(&stderr_masked, 20),
@@ -1934,6 +1947,10 @@ impl App {
         }
     }
 
+    fn rule(&self) -> Line<'static> {
+        rule_of(self.main_width)
+    }
+
     fn identity_probe_lines(&self) -> Vec<Line<'static>> {
         let mut v = Vec::new();
         if self.identity.is_some() {
@@ -1974,7 +1991,8 @@ impl App {
             return lines;
         };
         let mut v = self.identity_probe_lines();
-        v.push(kv("键        ", k.name.clone()));
+        v.push(heading(&k.name));
+        v.push(self.rule());
         v.push(Line::from(vec![
             Span::styled("状态      ", Style::default().fg(Color::DarkGray)),
             Span::styled(
@@ -2012,7 +2030,7 @@ impl App {
                 format!("{}  ({})", c.path.display(), util::human_bytes(c.bytes)),
             ));
         }
-        v.push(Line::from(""));
+        v.push(self.rule());
         let name = k.name.clone();
         let value = self.values.get(&name);
         let revealed = self.main.reveal && self.main.revealed_key.as_deref() == Some(name.as_str());
@@ -2022,13 +2040,23 @@ impl App {
                 Style::default().fg(Color::Magenta),
             ))),
             Some(vv) if revealed => {
+                let lines = vv.split('\n').count();
                 v.push(Line::from(Span::styled(
-                    format!("明文（{} 字节）:", vv.len()),
-                    Style::default().fg(Color::Yellow),
+                    format!("明文（{} 字节，{} 行）", vv.len(), lines),
+                    Style::default()
+                        .fg(Theme::WARN)
+                        .add_modifier(ratatui::style::Modifier::BOLD),
                 )));
                 for line in vv.split('\n') {
-                    v.push(Line::from(line.to_string()));
+                    v.push(Line::from(Span::styled(
+                        line.to_string(),
+                        Style::default().fg(Theme::STRONG),
+                    )));
                 }
+                v.push(Line::from(Span::styled(
+                    "（<enter> 再按一次隐藏；y 复制）",
+                    Style::default().fg(Theme::DIM),
+                )));
             }
             Some(vv) => {
                 v.push(Line::from(vec![
@@ -2041,10 +2069,10 @@ impl App {
                 ]));
             }
         }
-        v.push(Line::from(""));
+        v.push(self.rule());
         v.push(Line::from(Span::styled(
-            "y 复制明文 · Y 复制键名 · e 编辑 · d 删除 · s 声明片段 · i 原始密文块",
-            Style::default().fg(Color::DarkGray),
+            "y 复制明文 · Y 复制键名 · e 编辑 · d 删除 · s 声明片段 · i 原始密文块 · o 外部编辑器",
+            Style::default().fg(Theme::DIM),
         )));
         v
     }
@@ -2133,9 +2161,7 @@ impl App {
         added: &[String],
         removed: &[String],
     ) -> Vec<Line<'static>> {
-        let mut v = Vec::new();
-        v.push(kv("commit    ", sha.to_string()));
-        v.push(Line::from(""));
+        let mut v = vec![heading(format!("commit {sha}")), self.rule()];
         v.push(Line::from(Span::styled(
             "只提取键名，绝不显示值（FR-31）",
             Style::default().fg(Color::DarkGray),
@@ -2237,7 +2263,7 @@ impl App {
     }
 
     fn recovery_lines(&self) -> Vec<Line<'static>> {
-        let mut v = Vec::new();
+        let mut v = vec![heading("恢复向导：24 词 → age 身份"), self.rule()];
         let st = &self.recovery;
         v.push(Line::from(Span::styled(
             format!(
@@ -2580,6 +2606,16 @@ impl App {
 
     // ---------------- 挂起操作 ----------------
 
+    /// 剪贴板还剩几秒清空（0 = 已到期/不清）
+    pub fn clipboard_left(&self) -> Option<u64> {
+        let until = self.clipboard_until?;
+        let now = std::time::Instant::now();
+        if now >= until {
+            return None;
+        }
+        Some(until.saturating_duration_since(now).as_secs() + 1)
+    }
+
     pub fn take_shell_op(&mut self) -> Option<ShellOp> {
         self.shell_op.take()
     }
@@ -2618,6 +2654,22 @@ fn id_fingerprint(secret: &str) -> String {
     use sha2::{Digest, Sha256};
     let d = Sha256::digest(secret.as_bytes());
     d.iter().take(4).map(|b| format!("{b:02x}")).collect()
+}
+
+fn heading(text: impl Into<String>) -> Line<'static> {
+    Line::from(Span::styled(
+        text.into(),
+        Style::default()
+            .fg(Theme::ACCENT)
+            .add_modifier(ratatui::style::Modifier::BOLD),
+    ))
+}
+
+fn rule_of(width: usize) -> Line<'static> {
+    Line::from(Span::styled(
+        "─".repeat(width.saturating_sub(2).max(10)),
+        Style::default().fg(Color::Rgb(70, 70, 70)),
+    ))
 }
 
 fn kv(label: &str, value: String) -> Line<'static> {

@@ -7,6 +7,14 @@ description = "lazygit 的皮，sops 的芯 —— sops + age 的 TUI"
 license = "MIT"
 publish = false
 
+[lib]
+name = "lazysop"
+path = "src/lib.rs"
+
+[[bin]]
+name = "lazysop"
+path = "src/main.rs"
+
 [dependencies]
 anyhow = "1"
 crossterm = "0.29"

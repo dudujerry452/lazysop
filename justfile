@@ -17,6 +17,15 @@ run: build
 test:
     cargo test
 
+# 端到端测试：真的调 sops（需要 sops + age 身份 + git）
+#   just e2e ~/.config/age/master.key
+e2e identity="~/.config/age/master.key":
+    LAZYSOP_E2E=1 LAZYSOP_E2E_IDENTITY={{identity}} cargo test --test e2e_sops -- --nocapture
+
+# 只跑渲染层测试（不需要 sops / 密钥）
+ui-test:
+    cargo test --test ui_render
+
 fmt:
     nix fmt
 

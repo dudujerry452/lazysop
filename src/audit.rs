@@ -165,6 +165,28 @@ mod tests {
     }
 
     #[test]
+    fn empty_output_is_ok_and_empty() {
+        let r = parse("");
+        assert!(r.items.is_empty());
+        assert!(r.ok);
+        assert_eq!(r.failures(), 0);
+        assert!(r.visible(false).is_empty());
+    }
+
+    #[test]
+    fn failure_lines_keep_key_names() {
+        let text = "== ① 孤儿（密文有、没声明）==\n   ✗ orphan_a\n   ✗ orphan_b\n";
+        let r = parse(text);
+        let keys: Vec<&str> = r
+            .items
+            .iter()
+            .filter(|i| i.kind == AuditKind::Fail)
+            .filter_map(|i| i.key.as_deref())
+            .collect();
+        assert_eq!(keys, vec!["orphan_a", "orphan_b"]);
+    }
+
+    #[test]
     fn detects_failures() {
         let text = "== ① 孤儿（密文有、没声明）==\n   ✗ orphan_key\n结论：✗ 有问题\n";
         let r = parse(text);

@@ -121,11 +121,11 @@ pub static SECTIONS: &[Section] = &[
     Section {
         ctx: Ctx::Global,
         bindings: &[
-            b(&["1"], "切到 Secrets 面板", Action::SwitchPanel(0)),
-            b(&["2"], "切到收件人面板", Action::SwitchPanel(1)),
-            b(&["3"], "切到历史面板", Action::SwitchPanel(2)),
-            b(&["4"], "切到审计面板", Action::SwitchPanel(3)),
-            b(&["5"], "切到恢复面板", Action::SwitchPanel(4)),
+            b(&["1"], "Secrets 面板", Action::SwitchPanel(0)),
+            b(&["2"], "收件人面板", Action::SwitchPanel(1)),
+            b(&["3"], "历史面板", Action::SwitchPanel(2)),
+            b(&["4"], "审计面板", Action::SwitchPanel(3)),
+            b(&["5"], "恢复面板", Action::SwitchPanel(4)),
             b(&["["], "上一个面板", Action::PrevTab),
             b(&["]"], "下一个面板", Action::NextTab),
             b(&["?"], "键位帮助", Action::Help),
@@ -343,9 +343,10 @@ pub fn hints(ctx: Ctx, width: usize) -> Vec<String> {
     out
 }
 
-fn short_desc(d: &'static str) -> &'static str {
-    let d = d.trim_end_matches(')');
-    d.split(['（', ' ', '，', '：', '/']).next().unwrap_or(d)
+/// 提示条用的一句话：去掉括号里的补充说明，再按显示宽度截断
+fn short_desc(d: &'static str) -> String {
+    let d = d.split(['（', '：', '；']).next().unwrap_or(d).trim();
+    crate::util::truncate_display(d, 14)
 }
 
 /// 帮助弹窗的行：(键, 说明)

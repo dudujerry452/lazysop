@@ -138,6 +138,36 @@ mod tests {
     }
 
     #[test]
+    fn scrolling_stays_inside_window() {
+        let mut log = CommandLog {
+            height: 3,
+            ..Default::default()
+        };
+        for i in 0..10 {
+            log.push(entry(&format!("cmd{i}")));
+        }
+        // push 之后应该跟着最后一条
+        assert_eq!(log.selected, 9);
+        log.up();
+        log.up();
+        assert_eq!(log.selected, 7);
+        log.top();
+        assert_eq!(log.selected, 0);
+        log.bottom();
+        assert_eq!(log.selected, 9);
+    }
+
+    #[test]
+    fn failure_headline_uses_cross() {
+        let mut e = entry("sops set");
+        e.code = Some(1);
+        e.stderr_tail = vec!["no matching creation rules found".into()];
+        assert!(!e.ok());
+        assert!(e.headline().starts_with('✗'));
+        assert_eq!(e.status_text(), "exit 1");
+    }
+
+    #[test]
     fn keeps_last_selected() {
         let mut log = CommandLog::default();
         log.push(entry("a"));

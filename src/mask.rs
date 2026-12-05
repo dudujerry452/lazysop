@@ -36,6 +36,10 @@ impl Masker {
         self.secrets.len()
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.secrets.is_empty()
+    }
+
     pub fn mask(&self, text: &str) -> String {
         let mut s = text.to_string();
         for secret in &self.secrets {
@@ -73,6 +77,16 @@ mod tests {
         let mut m = Masker::new();
         m.add("abc");
         assert_eq!(m.mask("abc"), "abc");
+    }
+
+    #[test]
+    fn dedupes_and_empty_is_noop() {
+        let mut m = Masker::new();
+        assert!(m.is_empty());
+        assert_eq!(m.mask("什么都没有"), "什么都没有");
+        m.add("secret-value");
+        m.add("secret-value");
+        assert_eq!(m.len(), 1);
     }
 
     #[test]

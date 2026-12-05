@@ -3,25 +3,6 @@
 //! 面板结构 / 键位 / 弹窗 / 命令日志一比一复刻 lazygit，
 //! 面板背后的服务层从 git 换成 sops + age（需求书 §13）。
 
-mod app;
-mod audit;
-mod bip39;
-mod cipher;
-mod clip;
-mod cmdlog;
-mod config;
-mod gitx;
-mod ident;
-mod keymap;
-mod mask;
-mod model;
-mod proc;
-mod shm;
-mod sops;
-mod state;
-mod ui;
-mod util;
-
 use std::io::{self, Write};
 use std::path::PathBuf;
 use std::time::Duration;
@@ -34,8 +15,9 @@ use crossterm::{
 };
 use ratatui::{Terminal, backend::CrosstermBackend};
 
-use crate::app::{App, ShellOp};
-use crate::proc::Out;
+use lazysop::app::{App, ShellOp};
+use lazysop::proc::Out;
+use lazysop::{clip, proc, shm, ui};
 
 const HELP: &str = "\
 lazysop —— lazygit 的皮，sops 的芯

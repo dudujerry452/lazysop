@@ -6,6 +6,8 @@ lazygit 的皮，sops 的芯。
 [lazygit](https://github.com/jesseduffield/lazygit)，把面板背后的 git 逻辑换成
 sops + age 的逻辑（查看、增删改、激活检测、24 词恢复）。
 
+源码：<https://github.com/dudujerry452/lazysop>（public，`nix` 可直接 `github:` 引用）
+
 ## 文档
 
 - **[REQUIREMENTS.md](./REQUIREMENTS.md)** —— 需求书 v0.1（唯一权威文档）
@@ -83,3 +85,26 @@ M1–M6 已实现（不是骨架，能对真实 secrets 文件跑）：
 ## 键位
 
 TUI 里按 `?`。键位表只有一份（`src/keymap.rs`），帮助弹窗和提示条都从它生成。
+
+## 测试
+
+```bash
+cargo test                     # 82 个：60 单测 + 15 渲染 + 7 端到端（缺 sops 时自动跳过）
+cargo test --test ui_render    # 只跑渲染层（TestBackend，不需要终端/密钥）
+just e2e                       # 真的调 sops：在 /dev/shm 建临时仓库跑 set/unset/rotate/三态
+```
+
+| 层 | 覆盖 |
+|---|---|
+| 单测 | 状态判定四态 + existence 模式、JSON 值归一化、配置解析/校验、audit 解析（声明反推）、BIP39/bech32（与 `age-mnemonic.py` 交叉验证）、masking、shm 0600/shred、proc 环境白名单/超时、gitx（真 git 临时仓库）、命令日志滚动 |
+| 渲染 | 五面板、状态区三行、弹窗（帮助/确认/菜单/输入/消息）、屏幕模式、@ 切日志、窄终端不崩、状态行不超宽、**明文未按显示键时不出现在屏幕上** |
+| 端到端 | 身份探测 → 解密、`set` 只动目标键且 argv 无值、`unset`、`rotate` 不动收件人、content 级三态（多一个换行也算 STALE）、App 启动到刷新 |
+
+## UI
+
+- 三行状态区：`[屏幕模式] file · workdir` / `identity … 激活 N● N◐ N○`（右侧键数·收件人数）/ `git … activate … clipboard Ns 后清空`
+- 列表面板：行首状态符号 + 满宽反显选中条、右对齐滚动位置 `3/10`、标记 `✻`
+- 主面板：键名标题 + 分隔线 + 标签列（状态/声明/副本/密文/文件）→ 明文区；滚动显示百分比
+- 命令日志：`✓/✗` + 时间 + 标题 + 状态·耗时，失败行额外带 stderr 首行
+- 弹窗：确认（y/n 高亮）、菜单（满宽高亮 + 数字直选）、输入（助记词显示 `n/24 词`、不回显）、消息（可滚动、可复制）
+- 配色集中在 `src/theme.rs`，一处改全局变

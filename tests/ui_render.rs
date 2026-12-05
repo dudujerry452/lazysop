@@ -1,0 +1,394 @@
+//! 渲染层测试：用 ratatui 的 `TestBackend` 在内存里画帧，断言屏幕上的字。
+//!
+//! 这样不需要真终端、不需要密钥，也能验证：
+//! - 面板/标题/状态区确实画出了数据
+//! - 帮助、过滤、确认、输入框这些弹窗的文案
+//! - **明文只有"已显示"时才出现在屏幕上**（INV-8 的屏幕侧）
+
+use std::path::{Path, PathBuf};
+
+use lazysop::app::App;
+use lazysop::keymap::Action;
+use lazysop::model::Panel;
+use lazysop::ui;
+use ratatui::Terminal;
+use ratatui::backend::TestBackend;
+
+const CIPHER: &str = r#"# 测试用密文（不是真的加密数据，只验证解析与渲染）
+alpha_key: ENC[AES256_GCM,data:aaaa,iv:bb,tag:cc,type:str]
+beta_key: ENC[AES256_GCM,data:dddd,iv:ee,tag:ff,type:str]
+sops:
+    age:
+        - recipient: age1testrecipientxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+          enc: |
+            -----BEGIN AGE ENCRYPTED FILE-----
+            dGVzdA==
+            -----END AGE ENCRYPTED FILE-----
+    lastmodified: "2025-12-05T00:00:00Z"
+    mac: ENC[AES256_GCM,data:mm]
+    version: 3.12.0
+"#;
+
+struct Fixture {
+    dir: PathBuf,
+}
+
+impl Fixture {
+    fn new(tag: &str) -> Self {
+        let n = std::sync::atomic::AtomicU32::new(0);
+        let _ = n;
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir =
+            std::env::temp_dir().join(format!("lazysop-ui-{tag}-{}-{nanos}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("run")).unwrap();
+        std::fs::write(dir.join("secrets.yaml"), CIPHER).unwrap();
+        std::fs::write(
+            dir.join("config.toml"),
+            format!(
+                r#"
+[sops]
+file    = "{d}/secrets.yaml"
+workdir = "{d}"
+
+[[sops.identity]]
+name    = "missing"
+file    = "{d}/no-such-key.txt"
+
+[state]
+materialized = "{d}/run/{{key}}"
+compare      = "content"
+
+[recipients]
+testalias = "age1testrecipientxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+
+[activate]
+command = "true"
+timeout = 10
+confirm = true
+
+[audit]
+command = "true"
+timeout = 10
+
+[history]
+enable  = false
+
+[recovery]
+mode    = "builtin"
+workdir = "{d}/shm"
+
+[ui]
+show_command_log = true
+confirm_on_quit  = false
+clipboard_clear_sec = 0
+reveal_requires_confirm = true
+"#,
+                d = dir.display()
+            ),
+        )
+        .unwrap();
+        Fixture { dir }
+    }
+
+    fn cfg(&self) -> PathBuf {
+        self.dir.join("config.toml")
+    }
+
+    fn app(&self) -> App {
+        App::boot(Some(self.cfg()))
+    }
+
+    fn materialize(&self, key: &str, value: &str) {
+        std::fs::write(self.dir.join("run").join(key), value).unwrap();
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// 去掉所有空白再比：TestBackend 给宽字符的第二个 cell 补空格，
+/// 直接 contains 中文会失败。
+fn flat(s: &str) -> String {
+    s.chars().filter(|c| !c.is_whitespace()).collect()
+}
+
+fn has(screen: &str, needle: &str) -> bool {
+    flat(screen).contains(&flat(needle))
+}
+
+fn render(app: &mut App, w: u16, h: u16) -> String {
+    let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
+    term.draw(|f| ui::draw(f, app)).unwrap();
+    let buf = term.backend().buffer();
+    let area = *buf.area();
+    let mut out = String::new();
+    for y in 0..area.height {
+        for x in 0..area.width {
+            let sym = buf[(x, y)].symbol();
+            // 宽字符的第二个 cell 是空串，跳过它，断言里的中文才连得上
+            if !sym.is_empty() {
+                out.push_str(sym);
+            }
+        }
+        out.push('\n');
+    }
+    out
+}
+
+#[test]
+fn renders_three_states_and_panels() {
+    let fx = Fixture::new("main");
+    fx.materialize("beta_key", "x"); // 有文件但没身份 → UNKNOWN
+    let mut app = fx.app();
+    let screen = render(&mut app, 120, 34);
+
+    assert!(has(&screen, "1 Secrets 2"), "列表面板标题缺失：\n{screen}");
+    assert!(has(&screen, "alpha_key"), "键名缺失");
+    assert!(has(&screen, "beta_key"), "键名缺失");
+    assert!(has(&screen, "○"), "missing 符号缺失");
+    assert!(has(&screen, "?"), "unknown 符号缺失（有副本但没身份）");
+    assert!(has(&screen, "identity"), "状态区身份缺失");
+    assert!(has(&screen, "Secrets · 列表"), "主面板标题缺失");
+    assert!(has(&screen, "下一个键"), "提示条缺失");
+    assert!(has(&screen, "git"), "状态区 git 缺失");
+}
+
+#[test]
+fn help_popup_lists_every_section() {
+    let fx = Fixture::new("help");
+    let mut app = fx.app();
+    app.dispatch(Action::Help);
+    // 帮助很长，用足够高的画布一次全看到
+    let screen = render(&mut app, 120, 200);
+    assert!(has(&screen, "键位帮助"), "\n{screen}");
+    assert!(has(&screen, "全局"));
+    assert!(has(&screen, "Secrets 面板"));
+    assert!(has(&screen, "命令日志"));
+    // 键位帮助是从 keymap.rs 的表里生成的
+    for key in ["Secrets 面板", "激活", "删除键", "复制明文"] {
+        assert!(has(&screen, key), "帮助缺少「{key}」");
+    }
+}
+
+#[test]
+fn filter_menu_and_switch_panels() {
+    let fx = Fixture::new("menu");
+    let mut app = fx.app();
+    app.dispatch(Action::Filter);
+    let screen = render(&mut app, 110, 30);
+    assert!(has(&screen, "过滤"), "\n{screen}");
+    assert!(has(&screen, "已激活"));
+    assert!(has(&screen, "未声明"));
+
+    // Esc 关掉菜单，切到收件人面板
+    app.dispatch(Action::Cancel);
+    app.panel = Panel::Recipients;
+    app.dispatch(Action::NavDown);
+    let screen = render(&mut app, 110, 30);
+    assert!(has(&screen, "2 收件人"), "\n{screen}");
+    assert!(has(&screen, "testalias"), "别名没显示");
+    assert!(has(&screen, "两边都有"), "来源标记没显示");
+}
+
+#[test]
+fn snippet_and_raw_block() {
+    let fx = Fixture::new("snippet");
+    let mut app = fx.app();
+
+    app.dispatch(Action::Snippet);
+    let screen = render(&mut app, 110, 30);
+    assert!(has(&screen, "sops.secrets.alpha_key"), "\n{screen}");
+    assert!(has(&screen, "/run/secrets/alpha_key") || screen.contains("run/alpha_key"));
+
+    app.dispatch(Action::Cancel);
+    app.dispatch(Action::RawBlock);
+    let screen = render(&mut app, 110, 30);
+    assert!(
+        has(&screen, "ENC[AES256_GCM"),
+        "原始密文块没显示：\n{screen}"
+    );
+}
+
+#[test]
+fn plaintext_is_hidden_until_revealed() {
+    let fx = Fixture::new("reveal");
+    let mut app = fx.app();
+    // 直接注入一个伪装成"解出来的值"的明文（走的是 App::values 这条真路径）
+    let secret = "PLAINTEXT-SHOULD-NOT-LEAK-42";
+    app.values.insert("alpha_key".into(), secret.into());
+    app.masker.add(secret);
+    app.dispatch(Action::RefreshAll); // 让主面板按新数据重画（refresh 不清 values）
+
+    let screen = render(&mut app, 120, 34);
+    assert!(
+        !has(&screen, secret),
+        "没按显示键就把明文画出来了：\n{screen}"
+    );
+    assert!(has(&screen, "已隐藏"), "应显示「已隐藏」提示");
+
+    app.main.reveal = true;
+    app.main.revealed_key = Some("alpha_key".into());
+    app.dispatch(Action::RefreshAll); // 重新生成主面板内容（refresh 不会清掉 reveal）
+    let screen = render(&mut app, 120, 34);
+    assert!(has(&screen, secret), "按了显示却看不到明文：\n{screen}");
+}
+
+#[test]
+fn confirm_popup_renders_for_activate() {
+    let fx = Fixture::new("confirm");
+    let mut app = fx.app();
+    app.dispatch(Action::Activate);
+    let screen = render(&mut app, 120, 34);
+    assert!(has(&screen, "确认"), "确认弹窗缺失：\n{screen}");
+    assert!(has(&screen, "激活？"));
+    assert!(has(&screen, "命令："));
+    assert!(has(&screen, "y"), "缺少确认按键提示");
+}
+
+#[test]
+fn read_only_mode_refuses_writes_instead_of_crashing() {
+    // FR-02 的降级路径：没有身份时 e/n/d 一律拒绝，但仍然能浏览
+    let fx = Fixture::new("readonly");
+    let mut app = fx.app();
+    for action in [Action::Edit, Action::NewKey, Action::Delete] {
+        app.dispatch(action);
+    }
+    let screen = render(&mut app, 120, 34);
+    assert!(has(&screen, "只读模式"), "应提示只读模式：\n{screen}");
+    assert!(has(&screen, "alpha_key"), "只读模式下仍应能浏览");
+}
+
+#[test]
+fn input_popup_masks_mnemonic_and_counts_words() {
+    let fx = Fixture::new("input");
+    let mut app = fx.app();
+    app.panel = Panel::Recovery;
+    app.dispatch(Action::RecoveryInput);
+    let screen = render(&mut app, 110, 30);
+    assert!(has(&screen, "24 词"), "\n{screen}");
+    assert!(has(&screen, "0/24 词"), "词数计数器缺失：\n{screen}");
+    assert!(has(&screen, "不回显"));
+}
+
+#[test]
+fn history_panel_renders_commits() {
+    let fx = Fixture::new("history");
+    let mut app = fx.app();
+    app.cfg.history.enable = true;
+    app.history = vec![
+        lazysop::model::Commit {
+            sha: "abcdef1234567890".into(),
+            subject: "加了一个键".into(),
+        },
+        lazysop::model::Commit {
+            sha: "0123456789abcdef".into(),
+            subject: "轮换 master".into(),
+        },
+    ];
+    app.panel = Panel::History;
+    app.dispatch(Action::NavDown);
+    let screen = render(&mut app, 120, 30);
+    assert!(has(&screen, "3 历史 2"), "\n{screen}");
+    assert!(has(&screen, "abcdef1"));
+    assert!(has(&screen, "加了一个键"));
+    assert!(has(&screen, "0123456"), "第二条提交没显示");
+}
+
+#[test]
+fn audit_panel_shows_failures_and_detail() {
+    let fx = Fixture::new("audit");
+    let mut app = fx.app();
+    app.cfg.audit.command = "true".into();
+    app.audit = lazysop::audit::parse(
+        "== ① 孤儿（密文有、没声明）==\n   ✗ orphan_key\n== ③ 引用方 ==\n   ✓ alpha_key  ← x.nix\n结论：✗ 有问题\n",
+    );
+    app.panel = Panel::Audit;
+    app.dispatch(Action::AuditDetail);
+    let screen = render(&mut app, 120, 30);
+    assert!(has(&screen, "4 审计"), "\n{screen}");
+    assert!(has(&screen, "✗"), "失败条目没显示");
+    assert!(has(&screen, "orphan_key"));
+    assert!(has(&screen, "结论"), "审计详情缺结论行");
+}
+
+#[test]
+fn recovery_panel_walks_the_wizard_steps() {
+    let fx = Fixture::new("recovery");
+    let mut app = fx.app();
+    app.panel = Panel::Recovery;
+    let screen = render(&mut app, 120, 30);
+    assert!(has(&screen, "5 恢复"), "\n{screen}");
+    assert!(has(&screen, "按 i 输入 24 词"));
+    assert!(has(&screen, "BIP39"));
+    assert!(has(&screen, "导出当前身份"));
+}
+
+#[test]
+fn screen_modes_and_log_toggle_change_layout() {
+    let fx = Fixture::new("screen");
+    let mut app = fx.app();
+    app.log.push(lazysop::cmdlog::Entry {
+        title: "假命令".into(),
+        argv: "sops -d file".into(),
+        code: Some(0),
+        timed_out: false,
+        dur: std::time::Duration::from_millis(3),
+        stderr_tail: vec![],
+        stdout: "ok".into(),
+        stderr: String::new(),
+        at: "12:00:00".into(),
+    });
+    let screen = render(&mut app, 120, 34);
+    assert!(has(&screen, "命令日志"), "\n{screen}");
+    assert!(has(&screen, "假命令"), "日志条目没画出来");
+
+    app.dispatch(Action::ToggleCommandLog);
+    let screen = render(&mut app, 120, 34);
+    assert!(!has(&screen, "假命令"), "@ 关掉后日志不该出现");
+
+    app.dispatch(Action::ScreenMode(true));
+    let screen = render(&mut app, 120, 34);
+    assert!(has(&screen, "[half]"));
+    app.dispatch(Action::ScreenMode(true));
+    let screen = render(&mut app, 120, 34);
+    assert!(has(&screen, "[full]"));
+}
+
+#[test]
+fn narrow_terminal_does_not_panic() {
+    let fx = Fixture::new("narrow");
+    let mut app = fx.app();
+    for (w, h) in [(20, 6), (30, 10), (40, 12), (200, 60)] {
+        let _ = render(&mut app, w, h);
+    }
+}
+
+#[test]
+fn long_values_and_paths_do_not_overflow_status_bar() {
+    let fx = Fixture::new("wide");
+    let mut app = fx.app();
+    app.values.insert("alpha_key".into(), "v".repeat(500));
+    let screen = render(&mut app, 80, 24);
+    for line in screen.lines().take(3) {
+        assert!(
+            line.chars().count() <= 80,
+            "状态区行超宽：{} 字符",
+            line.chars().count()
+        );
+    }
+}
+
+#[test]
+fn short_path_uses_home_prefix() {
+    let home = std::env::var("HOME").unwrap();
+    let p = Path::new(&home).join("x/y");
+    assert_eq!(ui::short_path(&p), "~/x/y");
+    assert_eq!(ui::short_path(Path::new("/nope/z")), "/nope/z");
+}

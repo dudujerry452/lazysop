@@ -186,6 +186,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn identity_file_path_picks_first_file_candidate() {
+        let mut cfg = crate::config::Config::default();
+        assert!(identity_file_path(&cfg).is_none());
+        cfg.sops.identity.push(IdentityCfg {
+            name: "cmd".into(),
+            command: "ssh-to-age -private-key -i k".into(),
+            file: String::new(),
+        });
+        assert!(identity_file_path(&cfg).is_none(), "命令型候选没有可写文件");
+        cfg.sops.identity.push(IdentityCfg {
+            name: "root".into(),
+            command: String::new(),
+            file: "~/.config/age/master.key".into(),
+        });
+        let p = identity_file_path(&cfg).unwrap();
+        assert!(p.ends_with(".config/age/master.key"));
+    }
+
+    #[test]
     fn finds_secret_in_stdout() {
         let text =
             "AGE-SECRET-KEY-1QQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQ\n";
