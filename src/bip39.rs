@@ -31,6 +31,11 @@ fn index() -> &'static HashMap<&'static str, u16> {
     })
 }
 
+/// 这个词在 2048 词表里吗（输入时的逐词提示用；不涉及任何密钥材料）
+pub fn is_word(w: &str) -> bool {
+    WORDLIST.split_whitespace().any(|x| x == w)
+}
+
 pub fn wordlist_len() -> usize {
     index().len()
 }

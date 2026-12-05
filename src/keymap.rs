@@ -87,7 +87,6 @@ pub enum Action {
     // 恢复
     RecoveryInput,
     RecoveryFile,
-    RecoveryVerify,
     RecoveryReplace,
     RecoveryExport,
     // 命令日志
@@ -230,31 +229,10 @@ pub static SECTIONS: &[Section] = &[
     Section {
         ctx: Ctx::Recovery,
         bindings: &[
-            b(
-                &["i"],
-                "输入 24 词（不回显、不进历史、不落盘）",
-                Action::RecoveryInput,
-            ),
-            b(
-                &["f"],
-                "用某个私钥文件试解（age 私钥或 ssh 私钥）",
-                Action::RecoveryFile,
-            ),
-            b(
-                &["<enter>"],
-                "校验 24 词并试解（判定是不是另一把 key）",
-                Action::RecoveryVerify,
-            ),
-            b(
-                &["w"],
-                "把派生身份写成本机身份文件（需确认）",
-                Action::RecoveryReplace,
-            ),
-            b(
-                &["E"],
-                "把当前身份导出成 24 词（只显示文件路径）",
-                Action::RecoveryExport,
-            ),
+            b(&["i"], "输入 24 词", Action::RecoveryInput),
+            b(&["f"], "用私钥文件试解", Action::RecoveryFile),
+            b(&["w"], "把这份身份存到本机", Action::RecoveryReplace),
+            b(&["e"], "导出本机身份的 24 词", Action::RecoveryExport),
         ],
     },
     Section {

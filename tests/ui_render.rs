@@ -13,6 +13,14 @@ use lazysop::model::Panel;
 use lazysop::ui;
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+/// 在 App 上逐字敲键盘（模拟真人输入，不经过终端）
+fn typ(app: &mut App, text: &str) {
+    for c in text.chars() {
+        app.handle_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+    }
+}
 
 const CIPHER: &str = r#"# 测试用密文（不是真的加密数据，只验证解析与渲染）
 alpha_key: ENC[AES256_GCM,data:aaaa,iv:bb,tag:cc,type:str]
@@ -74,9 +82,6 @@ confirm = true
 command = "true"
 timeout = 10
 
-[history]
-enable  = false
-
 [recovery]
 mode    = "builtin"
 workdir = "{d}/shm"
@@ -112,8 +117,8 @@ reveal_requires_confirm = true
         .unwrap();
         let cfg = std::fs::read_to_string(self.cfg()).unwrap();
         let cfg = cfg.replace(
-            "command = \"true\"\ntimeout = 10\n\n[history]",
-            "command = \"sh audit.sh\"\ntimeout = 10\n\n[history]",
+            "command = \"true\"\ntimeout = 10",
+            "command = \"sh audit.sh\"\ntimeout = 10",
         );
         std::fs::write(self.cfg(), cfg).unwrap();
         App::boot(Some(self.cfg()))
@@ -283,15 +288,59 @@ fn read_only_mode_refuses_writes_instead_of_crashing() {
 }
 
 #[test]
-fn input_popup_masks_mnemonic_and_counts_words() {
+fn mnemonic_input_happens_inline_and_is_masked() {
     let fx = Fixture::new("input");
     let mut app = fx.app();
     app.panel = Panel::Recovery;
     app.dispatch(Action::RecoveryInput);
+    // 不弹窗：没有 Input 模式，输入行就在右侧面板里
+    assert!(
+        !matches!(app.mode, lazysop::app::Mode::Input { .. }),
+        "不该再弹输入框"
+    );
+    typ(&mut app, "abandon ability");
     let screen = render(&mut app, 110, 30);
-    assert!(has(&screen, "24 词"), "\n{screen}");
-    assert!(has(&screen, "0/24 词"), "词数计数器缺失：\n{screen}");
-    assert!(has(&screen, "不回显"));
+    assert!(has(&screen, "已输入 2/24 词"), "\n{screen}");
+    assert!(has(&screen, "▸ 词"), "面板里应有输入行：\n{screen}");
+    // 词本身绝不能出现在屏幕上
+    assert!(!has(&screen, "abandon"), "词不该回显：\n{screen}");
+}
+
+#[test]
+fn unknown_word_gets_inline_feedback() {
+    let fx = Fixture::new("wordcheck");
+    let mut app = fx.app();
+    app.panel = Panel::Recovery;
+    app.dispatch(Action::RecoveryInput);
+    typ(&mut app, "abandon nope ");
+    let screen = render(&mut app, 110, 30);
+    assert!(has(&screen, "第 2 个词不在 BIP39 词表里"), "\n{screen}");
+}
+
+#[test]
+fn writing_identity_asks_twice_and_stays_inline() {
+    let fx = Fixture::new("writeid");
+    let mut app = fx.app();
+    app.dispatch(Action::SwitchPanel(3));
+    app.recovery.derived = Some(format!("AGE-SECRET-KEY-1{}", "Q".repeat(58)));
+    app.build_main();
+    app.dispatch(Action::RecoveryReplace);
+    let screen = render(&mut app, 120, 34);
+    assert!(has(&screen, "再按一次 w"), "\n{screen}");
+    assert!(
+        app.recovery.wrote_identity.is_none(),
+        "第一次按 w 只是举起，不该写文件"
+    );
+    // 按别的键就当放弃
+    app.dispatch(Action::Cancel);
+    assert!(!app.recovery.pending_write, "Esc 应取消");
+    // 再举一次，然后确认
+    app.dispatch(Action::RecoveryReplace);
+    app.dispatch(Action::RecoveryReplace);
+    assert!(
+        app.recovery.wrote_identity.is_some(),
+        "第二次按 w 应该写进去"
+    );
 }
 
 #[test]
@@ -315,13 +364,18 @@ fn audit_panel_shows_failures_and_detail() {
 fn recovery_panel_walks_the_wizard_steps() {
     let fx = Fixture::new("recovery");
     let mut app = fx.app();
-    app.panel = Panel::Recovery;
+    app.dispatch(Action::SwitchPanel(3));
     let screen = render(&mut app, 120, 30);
-    assert!(has(&screen, "4 恢复"), "\n{screen}");
+    assert!(has(&screen, "恢复 · 操作"), "\n{screen}");
     assert!(has(&screen, "输入 24 词"), "\n{screen}");
-    assert!(has(&screen, "BIP39"));
-    assert!(has(&screen, "导出当前身份"));
-    assert!(has(&screen, "私钥文件"), "应提示可以用私钥文件试解");
+    assert!(has(&screen, "BIP39"), "\n{screen}");
+    assert!(has(&screen, "导出"), "\n{screen}");
+    assert!(has(&screen, "私钥文件"), "\n{screen}");
+    assert!(has(&screen, "存进本机身份文件"), "w 要有说明：\n{screen}");
+    // 左侧只保留四个键
+    for k in ["i ", "f ", "w ", "e "] {
+        assert!(has(&screen, k), "缺 {k}：\n{screen}");
+    }
 }
 
 #[test]

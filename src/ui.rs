@@ -11,7 +11,7 @@ pub use crate::theme::Theme;
 use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
 
-use crate::app::{App, Filter, Focus, InputKind, Mode, ScreenMode, StatusKind};
+use crate::app::{App, EditKind, Filter, Focus, InputKind, Mode, ScreenMode, StatusKind};
 use crate::keymap::{self, Ctx};
 use crate::model::{AuditKind, Panel};
 use crate::util;
@@ -304,9 +304,15 @@ fn list_title(app: &App) -> String {
                 String::new()
             }
         ),
-        Panel::Recovery => "向导".to_string(),
+        // 面板 4 没有"列表"，左边就是四个键
+        Panel::Recovery => String::new(),
     };
-    format!("{n} {} {extra}", app.panel.title())
+    let extra = extra.trim();
+    if extra.is_empty() {
+        format!("{n} {}", app.panel.title())
+    } else {
+        format!("{n} {} {extra}", app.panel.title())
+    }
 }
 
 fn list_lines(app: &App, width: usize) -> Vec<Line<'static>> {
@@ -399,21 +405,29 @@ fn list_lines(app: &App, width: usize) -> Vec<Line<'static>> {
             }
         }
         Panel::Recovery => {
-            let done = app.recovery.derived.is_some();
-            let steps: [(&str, bool, &str); 6] = [
-                ("i", app.recovery.words.is_some(), "输入 24 词"),
-                ("f", app.recovery.test.is_some(), "私钥文件试解"),
-                ("B", done, "BIP39 校验和"),
-                ("↵", app.recovery.test.is_some(), "试解 + 比对"),
-                ("w", app.recovery.wrote_identity.is_some(), "写成本机身份"),
-                ("E", app.recovery.export_path.is_some(), "导出当前身份"),
+            let st = &app.recovery;
+            let rows: [(&str, bool, &str); 4] = [
+                ("i", st.words.is_some(), "输入 24 词"),
+                ("f", st.file_loaded.is_some(), "用私钥文件试解"),
+                ("w", st.wrote_identity.is_some(), "存到本机身份"),
+                ("e", st.export_path.is_some(), "导出成 24 词"),
             ];
-            for (k, ok, desc) in steps {
+            for (k, ok, desc) in rows {
+                let active = matches!(&st.edit, Some((kind, _)) if
+                    (*kind == EditKind::Words && k == "i") || (*kind == EditKind::File && k == "f"));
                 let mut spans = gutter(
                     Span::styled(
-                        if ok { "✓" } else { "·" },
+                        if ok {
+                            "✓"
+                        } else if active {
+                            "▸"
+                        } else {
+                            "·"
+                        },
                         if ok {
                             Style::default().fg(Theme::OK)
+                        } else if active {
+                            Style::default().fg(Theme::WARN)
                         } else {
                             Theme::hint()
                         },
@@ -424,7 +438,14 @@ fn list_lines(app: &App, width: usize) -> Vec<Line<'static>> {
                     format!("{k} "),
                     Style::default().fg(Theme::ACCENT),
                 ));
-                spans.push(Span::styled(desc.to_string(), Theme::value()));
+                spans.push(Span::styled(
+                    desc.to_string(),
+                    if active {
+                        Style::default().fg(Theme::MARK)
+                    } else {
+                        Theme::value()
+                    },
+                ));
                 out.push(Line::from(spans));
             }
         }
@@ -463,7 +484,13 @@ fn window_offset(len: usize, sel: usize, height: usize) -> usize {
 // ---------------- 主面板 ----------------
 
 fn draw_main(f: &mut Frame, app: &App, area: Rect) {
-    let title = format!(" {} · {} ", app.panel.title(), focus_name(app.focus));
+    // 面板 4 的右侧不是"列表"，是四个键各自的说明 + 输入行 + 结果
+    let right = if app.panel == Panel::Recovery && app.focus == Focus::List {
+        "操作"
+    } else {
+        focus_name(app.focus)
+    };
+    let title = format!(" {} · {} ", app.panel.title(), right);
     let mut block = Block::default()
         .borders(Borders::ALL)
         .border_style(Theme::border(app.focus == Focus::Main))
@@ -783,9 +810,7 @@ fn draw_input(f: &mut Frame, app: &App, area: Rect) {
     else {
         return;
     };
-    let words = value.split_whitespace().count();
     let counter = match kind {
-        InputKind::Mnemonic => Some(format!(" {words}/24 词")),
         InputKind::NewKeyName | InputKind::Recipient | InputKind::Search => {
             Some(format!(" {} 字符", util::width_of(value)))
         }
