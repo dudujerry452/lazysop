@@ -167,6 +167,9 @@ pub fn value_to_string(v: &serde_json::Value) -> String {
 
 /// 用一份临时身份试解（FR-02 的探测），返回解密结果
 pub fn decrypt_with(cfg: &Config, secret: &str) -> Result<BTreeMap<String, String>, String> {
+    if crate::proc::which("sops").is_none() {
+        return Err("找不到 sops 命令（PATH 里没有；先装 sops 或进 dev shell）".into());
+    }
     let cmd = Cmd::new("sops")
         .cwd(cfg.workdir())
         .args([
