@@ -236,8 +236,13 @@ pub static SECTIONS: &[Section] = &[
                 Action::RecoveryInput,
             ),
             b(
+                &["f"],
+                "用某个私钥文件试解（age 私钥或 ssh 私钥）",
+                Action::RecoveryFile,
+            ),
+            b(
                 &["<enter>"],
-                "校验并试解（判定是不是另一把 key）",
+                "校验 24 词并试解（判定是不是另一把 key）",
                 Action::RecoveryVerify,
             ),
             b(

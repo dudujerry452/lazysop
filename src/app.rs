@@ -2135,18 +2135,19 @@ impl App {
     }
 
     fn recovery_lines(&self) -> Vec<Line<'static>> {
-        let mut v = vec![heading("恢复向导：24 词 → age 身份"), self.rule()];
+        let mut v = vec![
+            heading("恢复向导"),
+            self.rule(),
+            Line::from(Span::styled(
+                format!(
+                    "24 词 → age 身份（BIP39 校验和 + bech32；{} 词词表）",
+                    bip39::wordlist_len()
+                ),
+                Style::default().fg(Theme::DIM),
+            )),
+            Line::from(""),
+        ];
         let st = &self.recovery;
-        v.push(Line::from(Span::styled(
-            format!(
-                "恢复向导：24 词 → age 身份（BIP39 校验和 + bech32；{} 词词表）",
-                bip39::wordlist_len()
-            ),
-            Style::default()
-                .fg(Color::Cyan)
-                .add_modifier(Modifier::BOLD),
-        )));
-        v.push(Line::from(""));
         v.push(kv(
             "步骤 1    ",
             match &st.words {
