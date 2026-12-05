@@ -1,0 +1,368 @@
+//! 配置：`$XDG_CONFIG_HOME/lazysop/config.toml`（需求书 §6）。
+//!
+//! 由外部生成，TUI 只读（C2）。缺失时用内置默认值，并在状态区提示。
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use serde::Deserialize;
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+#[derive(Default)]
+pub struct Config {
+    pub sops: Sops,
+    pub state: State,
+    pub recipients: BTreeMap<String, String>,
+    pub activate: Activate,
+    pub audit: Audit,
+    pub history: History,
+    pub recovery: Recovery,
+    pub ui: Ui,
+    /// 对齐 lazygit 的 customCommands（FR-51）
+    #[serde(default)]
+    pub custom_commands: Vec<CustomCommand>,
+}
+
+/// 自定义命令：按一个键就跑（和 lazygit 的 customCommands 同一个想法）
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(default)]
+pub struct CustomCommand {
+    /// 触发的键（单个字符，或 `<c-x>` 这种）
+    pub key: String,
+    pub description: String,
+    /// shell 命令（在 `sops.workdir` 下跑，输出进命令日志并自动打码）
+    pub command: String,
+    /// `global`（默认）/ `secrets` / `recipients` / `history` / `audit` / `recovery`
+    pub context: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+#[derive(Default)]
+pub struct Sops {
+    pub file: String,
+    pub workdir: String,
+    #[serde(default)]
+    pub identity: Vec<IdentityCfg>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+#[derive(Default)]
+pub struct IdentityCfg {
+    pub name: String,
+    /// 产出 age 身份到 stdout 的命令（F5/F6：`ssh-to-age -private-key -i …`）
+    pub command: String,
+    /// 直接指向身份文件的路径（age 私钥文件，或 ssh 私钥文件）
+    pub file: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct State {
+    pub materialized: String,
+    pub compare: String,
+    pub refresh_interval_sec: u64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct Activate {
+    pub command: String,
+    pub timeout: u64,
+    pub confirm: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct Audit {
+    pub command: String,
+    pub timeout: u64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct History {
+    pub enable: bool,
+    pub command: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct Recovery {
+    pub mode: String,
+    pub command: String,
+    pub workdir: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct Ui {
+    pub show_command_log: bool,
+    pub confirm_on_quit: bool,
+    pub clipboard_clear_sec: u64,
+    pub reveal_requires_confirm: bool,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        State {
+            materialized: "/run/secrets/{key}".into(),
+            compare: "content".into(),
+            refresh_interval_sec: 0,
+        }
+    }
+}
+
+impl Default for Activate {
+    fn default() -> Self {
+        Activate {
+            command: String::new(),
+            timeout: 1800,
+            confirm: true,
+        }
+    }
+}
+
+impl Default for Audit {
+    fn default() -> Self {
+        Audit {
+            command: String::new(),
+            timeout: 120,
+        }
+    }
+}
+
+impl Default for History {
+    fn default() -> Self {
+        History {
+            enable: false,
+            command: "git log --oneline -n 100".into(),
+        }
+    }
+}
+
+impl Default for Recovery {
+    fn default() -> Self {
+        Recovery {
+            mode: "builtin".into(),
+            command: String::new(),
+            workdir: "/dev/shm/lazysop".into(),
+        }
+    }
+}
+
+impl Default for Ui {
+    fn default() -> Self {
+        Ui {
+            show_command_log: true,
+            confirm_on_quit: true,
+            clipboard_clear_sec: 30,
+            reveal_requires_confirm: true,
+        }
+    }
+}
+
+/// 配置从哪里来
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Source {
+    /// 用户给的 `--config`
+    Explicit(PathBuf),
+    /// `LAZYSOP_CONFIG`
+    Env(PathBuf),
+    /// XDG 默认位置
+    Default(PathBuf),
+    /// 哪儿都没有，用内置默认值
+    Missing,
+}
+
+impl Source {
+    pub fn path(&self) -> Option<&Path> {
+        match self {
+            Source::Explicit(p) | Source::Env(p) | Source::Default(p) => Some(p),
+            Source::Missing => None,
+        }
+    }
+
+    pub fn hint(&self) -> String {
+        match self {
+            Source::Missing => {
+                "没有配置文件，使用内置默认值（$XDG_CONFIG_HOME/lazysop/config.toml）".into()
+            }
+            other => format!("配置：{}", other.path().unwrap_or(Path::new("?")).display()),
+        }
+    }
+}
+
+pub struct Loaded {
+    pub cfg: Config,
+    pub source: Source,
+    /// 校验问题：弹窗展示，不崩、不退出（§6）
+    pub problems: Vec<String>,
+}
+
+pub fn default_path() -> PathBuf {
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+        .unwrap_or_else(|| PathBuf::from(".config"));
+    base.join("lazysop").join("config.toml")
+}
+
+pub fn load(explicit: Option<PathBuf>) -> Loaded {
+    let (source, text) = if let Some(p) = explicit {
+        let t = std::fs::read_to_string(&p).ok();
+        (Source::Explicit(p), t)
+    } else if let Some(p) = std::env::var_os("LAZYSOP_CONFIG").map(PathBuf::from) {
+        let t = std::fs::read_to_string(&p).ok();
+        (Source::Env(p), t)
+    } else {
+        let p = default_path();
+        let t = std::fs::read_to_string(&p).ok();
+        (Source::Default(p), t)
+    };
+
+    let mut problems = Vec::new();
+    let mut cfg = Config::default();
+    let mut source = source;
+    match &text {
+        Some(t) => match toml::from_str::<Config>(t) {
+            Ok(c) => cfg = c,
+            Err(e) => problems.push(format!("配置解析失败：{e}")),
+        },
+        None => {
+            if let Some(p) = source.path() {
+                problems.push(format!("读不到配置文件：{}", p.display()));
+            }
+            source = Source::Missing;
+        }
+    }
+
+    problems.extend(validate(&cfg));
+    Loaded {
+        cfg,
+        source,
+        problems,
+    }
+}
+
+fn validate(cfg: &Config) -> Vec<String> {
+    let mut p = Vec::new();
+    if cfg.sops.file.trim().is_empty() {
+        p.push("`sops.file` 是唯一必填项，现在是空的".to_string());
+    }
+    if cfg.sops.workdir.trim().is_empty() {
+        p.push(
+            "`sops.workdir` 为空：`sops set` 需要正确的 cwd 才能找到 creation rules（F4）".into(),
+        );
+    }
+    if cfg.sops.identity.is_empty() {
+        p.push("没有配置任何 `[[sops.identity]]`：将以只读模式启动".into());
+    }
+    for (i, id) in cfg.sops.identity.iter().enumerate() {
+        if id.command.trim().is_empty() && id.file.trim().is_empty() {
+            p.push(format!("`sops.identity[{i}]` 既没有 command 也没有 file"));
+        }
+    }
+    match cfg.state.compare.as_str() {
+        "content" | "existence" => {}
+        other => p.push(format!(
+            "`state.compare = \"{other}\"` 不认识，只能是 content / existence"
+        )),
+    }
+    if !cfg.state.materialized.contains("{key}") {
+        p.push("`state.materialized` 缺少 `{key}` 占位符".into());
+    }
+    for (i, c) in cfg.custom_commands.iter().enumerate() {
+        if c.key.trim().is_empty() {
+            p.push(format!("`custom_commands[{i}]` 没有 key"));
+        }
+        if c.command.trim().is_empty() {
+            p.push(format!("`custom_commands[{i}]`（{}）没有 command", c.key));
+        }
+    }
+    if cfg.activate.command.trim().is_empty() {
+        p.push("`activate.command` 为空：`a` 会提示没有配置".into());
+    }
+    p
+}
+
+impl Config {
+    pub fn file_path(&self) -> PathBuf {
+        expand(&self.sops.file)
+    }
+
+    pub fn workdir(&self) -> PathBuf {
+        if self.sops.workdir.trim().is_empty() {
+            self.file_path()
+                .parent()
+                .map(|p| p.to_path_buf())
+                .unwrap_or_else(|| PathBuf::from("."))
+        } else {
+            expand(&self.sops.workdir)
+        }
+    }
+
+    pub fn materialized_path(&self, key: &str) -> PathBuf {
+        PathBuf::from(self.state.materialized.replace("{key}", key))
+    }
+
+    /// 该键的 sops 文件相对 workdir 的路径（给 git 用）
+    pub fn file_rel(&self) -> String {
+        let file = self.file_path();
+        let wd = self.workdir();
+        file.strip_prefix(&wd)
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_else(|_| file.to_string_lossy().to_string())
+    }
+
+    pub fn recovery_workdir(&self) -> PathBuf {
+        if self.recovery.workdir.trim().is_empty() {
+            PathBuf::from("/dev/shm/lazysop")
+        } else {
+            expand(&self.recovery.workdir)
+        }
+    }
+}
+
+/// `~` 展开（配置里的路径惯例）
+pub fn expand(p: &str) -> PathBuf {
+    let p = p.trim();
+    if let Some(rest) = p.strip_prefix("~/")
+        && let Some(home) = std::env::var_os("HOME")
+    {
+        return PathBuf::from(home).join(rest);
+    }
+    if p == "~"
+        && let Some(home) = std::env::var_os("HOME")
+    {
+        return PathBuf::from(home);
+    }
+    PathBuf::from(p)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tilde_expands() {
+        let home = std::env::var("HOME").unwrap();
+        assert_eq!(expand("~/x"), PathBuf::from(home).join("x"));
+        assert_eq!(expand("/abs/x"), PathBuf::from("/abs/x"));
+    }
+
+    #[test]
+    fn materialized_template() {
+        let cfg = Config::default();
+        assert_eq!(cfg.materialized_path("k"), PathBuf::from("/run/secrets/k"));
+    }
+
+    #[test]
+    fn defaults_are_valid_enough() {
+        let l = load(Some(PathBuf::from("/nonexistent/nope.toml")));
+        assert_eq!(l.source, Source::Missing);
+        assert!(!l.problems.is_empty());
+    }
+}
