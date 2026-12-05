@@ -232,7 +232,11 @@ pub static SECTIONS: &[Section] = &[
             b(&["k", "<up>"], "上一项", Action::NavUp),
             b(&["<enter>"], "编辑这一项", Action::RecoveryEdit),
             b(&["w"], "把校验过的身份存到本机", Action::RecoveryReplace),
-            b(&["e"], "把本机身份导出成 24 词", Action::RecoveryExport),
+            b(
+                &["e"],
+                "把面板里这份身份导出成 24 词",
+                Action::RecoveryExport,
+            ),
         ],
     },
     Section {

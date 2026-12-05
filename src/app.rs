@@ -276,6 +276,8 @@ pub struct RecoveryState {
     pub same_as_current: Option<bool>,
     /// 导出时写的临时文件路径（屏幕上只显示路径）
     pub export_path: Option<PathBuf>,
+    /// 导出的是哪份身份（指纹，用于说清"导出的是面板里这份，不是本机那份"）
+    pub export_fp: Option<String>,
     pub wrote_identity: Option<PathBuf>,
 }
 
@@ -2122,11 +2124,15 @@ impl App {
             v.push(rok(&format!("已写入本机身份文件 {}", config::tildify(p))));
         }
         if let Some(p) = &st.export_path {
-            v.push(rok(&format!("24 词已导出到 {}", config::tildify(p))));
+            let who = match &st.export_fp {
+                Some(fp) => format!("（面板里这份身份，指纹 {fp}）"),
+                None => String::new(),
+            };
+            v.push(rok(&format!("24 词已导出到 {}{who}", config::tildify(p))));
             v.push(rnote("抄到纸上后：shred -u 那个文件"));
         }
         let gate = if st.loaded().is_some() {
-            "w 存到本机身份 · e 导出成 24 词"
+            "w 存到本机身份 · e 把面板里这份身份导出成 24 词"
         } else {
             "w / e 要先校验一份身份（24 词或私钥试解成功后才可用）"
         };
@@ -2628,14 +2634,25 @@ impl App {
 
     /// w：把面板 4 手上的身份写进本机身份文件。第一步只是"举起"，第二次才真写。
     fn request_write_identity(&mut self) {
-        if self.recovery.loaded().is_none() {
+        let Some(id) = self.recovery.loaded().cloned() else {
             self.status_err("先校验一份身份：Enter 编辑「输入 24 词」或「用私钥试解」");
             return;
-        }
+        };
         let Some(path) = ident::identity_file_path(&self.cfg) else {
             self.status_err("配置里没有 `sops.identity[].file` 可写");
             return;
         };
+        // 文件里已经是这份身份了（比如刚用 f 试解的就是它）→ 不用覆盖
+        if ident::identity_from_file(&path).ok().as_deref() == Some(id.as_str()) {
+            self.recovery.pending_write = false;
+            self.recovery.wrote_identity = Some(path.clone());
+            self.status_ok(&format!(
+                "{} 里已经是这份身份了，不需要覆盖",
+                config::tildify(&path)
+            ));
+            self.build_main();
+            return;
+        }
         if self.recovery.pending_write {
             self.recovery.pending_write = false;
             self.write_identity();
@@ -2660,27 +2677,49 @@ impl App {
         let body = format!("# created: {}\n{id}\n", util::local_hms());
         match write_private_file(&path, body.as_bytes()) {
             Ok(()) => {
+                // 回读自检：文件里读回来的必须是刚写进去的这把
+                let readback = ident::identity_from_file(&path)
+                    .map(|s| s == id)
+                    .unwrap_or(false);
                 self.recovery.wrote_identity = Some(path.clone());
-                self.status_ok(&format!("已写入 {}", config::tildify(&path)));
                 self.reload_all(false);
+                let now = self
+                    .identity
+                    .as_ref()
+                    .map(|i| i.name.clone())
+                    .unwrap_or_else(|| "无".to_string());
+                self.status_ok(&format!(
+                    "已写入 {}{} · 本机现在用 {} 解密",
+                    config::tildify(&path),
+                    if readback {
+                        "（回读一致）"
+                    } else {
+                        "（⚠ 回读对不上）"
+                    },
+                    now
+                ));
             }
             Err(e) => self.status_err(format!("写入 {} 失败：{e}", config::tildify(&path))),
         }
         self.build_main();
     }
 
+    /// e：把**面板里这份身份**（刚输入的 24 词 / 刚读的私钥文件）导出成 24 词。
+    ///
+    /// 注意：导出的不是"本机当前身份"（那是 `self.identity`，可能是 ssh 主机密钥）。
+    /// 如果面板里这份是刚输入的 24 词，导出结果应当和输入逐字一致，这里顺手自检。
     fn export_identity(&mut self) {
-        if self.recovery.loaded().is_none() {
+        let Some(id) = self.recovery.loaded().cloned() else {
             self.status_err("先校验一份身份：Enter 编辑「输入 24 词」或「用私钥试解」");
             return;
-        }
-        let Some(id) = &self.identity else {
-            self.status_err("本机没有可用身份，导不出 24 词");
+        };
+        let Some(mnemonic) = bip39::mnemonic_from_identity(&id) else {
+            self.status_err("面板里这份身份不是 bech32 的 age 私钥，转不成 24 词");
             return;
         };
-        let Some(mnemonic) = bip39::mnemonic_from_identity(id.secret()) else {
-            self.status_err("当前身份不是 bech32 的 age 身份，无法转成 24 词");
-            return;
+        let same_as_input = match &self.recovery.words {
+            Some(w) => w == &mnemonic,
+            None => true,
         };
         // 词表本身是敏感材料：写临时文件，屏幕只显示路径（FR-41）
         self.masker.add_phrase(&mnemonic);
@@ -2688,7 +2727,20 @@ impl App {
         match shm::write_private(&dir, "mnemonic", mnemonic.as_bytes()) {
             Ok(p) => {
                 self.recovery.export_path = Some(p.clone());
-                self.status_ok(&format!("已导出到 {}（抄写后 shred -u）", p.display()));
+                self.recovery.export_fp = Some(id_fingerprint(&id));
+                let note = if self.recovery.words.is_some() {
+                    if same_as_input {
+                        "（和你输入的 24 词逐字一致）"
+                    } else {
+                        "（⚠ 和你输入的 24 词不一致，说明派生有问题）"
+                    }
+                } else {
+                    ""
+                };
+                self.status_ok(&format!(
+                    "面板里这份身份已导出到 {}{note}（抄写后 shred -u）",
+                    config::tildify(&p)
+                ));
             }
             Err(e) => self.status_err(format!("导出失败：{e}")),
         }

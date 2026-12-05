@@ -103,6 +103,10 @@ reveal_requires_confirm = true
         self.dir.join("config.toml")
     }
 
+    fn root(&self) -> PathBuf {
+        self.dir.clone()
+    }
+
     fn app(&self) -> App {
         App::boot(Some(self.cfg()))
     }
@@ -344,6 +348,52 @@ fn words_live_feedback_tracks_cursor_and_checksum() {
     app.build_main();
     let screen = render(&mut app, 118, 34);
     assert!(has(&screen, "SHA256 校验和通过"), "\n{screen}");
+}
+
+#[test]
+fn e_exports_the_identity_in_the_panel_not_the_machine_one() {
+    let fx = Fixture::new("export");
+    let mut app = fx.app();
+    app.dispatch(Action::SwitchPanel(3));
+    // 面板里这份 = 输入的 24 词派生出来的（不是本机身份）
+    let words = format!("{} art", vec!["abandon"; 23].join(" "));
+    let id = lazysop::bip39::age_identity_from_mnemonic(&words).unwrap();
+    app.recovery.words = Some(words.clone());
+    app.recovery.derived = Some(id.clone());
+    // 导出只允许落在 /dev/shm（C4），测试也照这个来
+    let shm = format!("/dev/shm/lazysop-test-{}", std::process::id());
+    app.cfg.recovery.workdir = shm.clone();
+    app.dispatch(Action::RecoveryExport);
+    let p = app.recovery.export_path.clone().expect("e 应该导出成功");
+    let got = std::fs::read_to_string(&p).unwrap();
+    let _ = std::fs::remove_file(&p);
+    let _ = std::fs::remove_dir_all(&shm);
+    assert_eq!(got, words, "导出的必须是面板里这份身份的词，逐字一致");
+    assert!(
+        has(&render(&mut app, 118, 34), "面板里这份身份"),
+        "面板要说明导出的是哪份身份"
+    );
+}
+
+#[test]
+fn w_skips_writing_when_the_file_already_holds_that_identity() {
+    let fx = Fixture::new("noskip");
+    let mut app = fx.app();
+    app.dispatch(Action::SwitchPanel(3));
+    let path = fx.root().join("no-such-key.txt");
+    // 文件里先放一份身份，再让面板"读"到同一份：按 w 不该再覆盖
+    let words = format!("{} art", vec!["abandon"; 23].join(" "));
+    let id = lazysop::bip39::age_identity_from_mnemonic(&words).unwrap();
+    std::fs::write(&path, format!("{id}\n")).unwrap();
+    app.recovery.file_loaded = Some(id.clone());
+    app.recovery.last_file = Some(path.clone());
+    app.dispatch(Action::RecoveryReplace);
+    assert!(!app.recovery.pending_write, "内容相同就不该进入覆盖确认");
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap().trim(),
+        id.trim(),
+        "文件不该被动过"
+    );
 }
 
 #[test]
