@@ -31,9 +31,14 @@ fn index() -> &'static HashMap<&'static str, u16> {
     })
 }
 
-/// 这个词在 2048 词表里吗（输入时的逐词提示用；不涉及任何密钥材料）
+/// 这个词在 2048 词表里吗（输入时的实时提示用；不涉及任何密钥材料）
 pub fn is_word(w: &str) -> bool {
-    WORDLIST.split_whitespace().any(|x| x == w)
+    index().contains_key(w)
+}
+
+/// 24 词是否通过 BIP39 校验和（= 熵的 SHA256 前 8 bit；不泄露任何内容）
+pub fn checksum_ok(mnemonic: &str) -> bool {
+    to_entropy(mnemonic).is_ok()
 }
 
 pub fn wordlist_len() -> usize {

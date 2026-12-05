@@ -312,6 +312,41 @@ fn mnemonic_input_is_a_plain_masked_field() {
 }
 
 #[test]
+fn words_live_feedback_tracks_cursor_and_checksum() {
+    let fx = Fixture::new("live");
+    let mut app = fx.app();
+    app.dispatch(Action::SwitchPanel(3));
+    app.dispatch(Action::RecoveryEdit);
+
+    // 正在打第 2 个词，且它不在词表里
+    typ(&mut app, "abandon nope");
+    let screen = render(&mut app, 118, 34);
+    assert!(has(&screen, "第 2 个词 ✗ 不在 BIP39 词表里"), "\n{screen}");
+    assert!(has(&screen, "共 2/24 词"), "\n{screen}");
+
+    // 打完空格 → 光标进到第 3 个词
+    typ(&mut app, " ");
+    let screen = render(&mut app, 118, 34);
+    assert!(has(&screen, "第 3 个词（还没打）"), "\n{screen}");
+
+    // 24 个词、校验和不对
+    let mut bad = vec!["abandon"; 24].join(" ");
+    let screen = {
+        app.recovery.edit = Some((lazysop::app::EditKind::Words, std::mem::take(&mut bad)));
+        app.build_main();
+        render(&mut app, 118, 34)
+    };
+    assert!(has(&screen, "SHA256 校验和不通过"), "\n{screen}");
+
+    // 24 个词、校验和通过（最后一个词是 art）
+    let good = format!("{} art", vec!["abandon"; 23].join(" "));
+    app.recovery.edit = Some((lazysop::app::EditKind::Words, good));
+    app.build_main();
+    let screen = render(&mut app, 118, 34);
+    assert!(has(&screen, "SHA256 校验和通过"), "\n{screen}");
+}
+
+#[test]
 fn w_and_e_need_a_verified_identity_first() {
     let fx = Fixture::new("gate");
     let mut app = fx.app();

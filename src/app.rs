@@ -2152,6 +2152,9 @@ impl App {
         match &st.edit {
             Some((EditKind::Words, buf)) => {
                 v.push(input_bar(&format!("{}▏", stars(buf))));
+                for (ok, text) in words_live(buf) {
+                    v.push(if ok { rok(&text) } else { rbad(&text) });
+                }
                 v.push(rnote("Enter 提交 · Esc 取消 · Ctrl-U 清空 · 空格分隔词语"));
             }
             _ => match (&st.words, &st.derived) {
@@ -2795,6 +2798,65 @@ fn result_line(text: &str) -> Line<'static> {
         format!("    {text}"),
         Style::default().fg(if ok { Theme::OK } else { Theme::ERR }),
     ))
+}
+
+/// 24 词输入时的实时状态（每行 = (是否正常, 文字)）
+fn words_live(value: &str) -> Vec<(bool, String)> {
+    let tokens: Vec<&str> = value.split_whitespace().collect();
+    let trailing_space = value
+        .chars()
+        .last()
+        .map(|c| c.is_whitespace())
+        .unwrap_or(false);
+    // 光标落在第几个词上：词中间就是这个词；刚打完空格就是在下一个词
+    let cursor = if trailing_space || value.is_empty() {
+        tokens.len() + 1
+    } else {
+        tokens.len().max(1)
+    };
+    let mut out = Vec::new();
+    if let Some(cur) = tokens.get(cursor - 1) {
+        let ok = bip39::is_word(cur);
+        out.push((
+            ok,
+            format!(
+                "第 {cursor} 个词{} · 共 {}/24 词",
+                if ok {
+                    " ✓ 在词表里"
+                } else {
+                    " ✗ 不在 BIP39 词表里"
+                },
+                tokens.len()
+            ),
+        ));
+    } else {
+        out.push((
+            true,
+            format!("第 {cursor} 个词（还没打）· 共 {}/24 词", tokens.len()),
+        ));
+    }
+    // 光标所在的词没问题时，顺手提一下前面打错的词（不然要回头找）
+    let before = if cursor <= tokens.len() {
+        cursor - 1
+    } else {
+        tokens.len()
+    };
+    if let Some(i) = tokens[..before].iter().position(|w| !bip39::is_word(w)) {
+        out.push((false, format!("第 {} 个词不在 BIP39 词表里", i + 1)));
+    }
+    if tokens.len() == 24 && !trailing_space {
+        if let Some(i) = tokens.iter().position(|w| !bip39::is_word(w)) {
+            out.push((false, format!("第 {} 个词不在词表里，先改它", i + 1)));
+        } else if bip39::checksum_ok(value) {
+            out.push((true, "SHA256 校验和通过，可以按 Enter 派生身份".to_string()));
+        } else {
+            out.push((
+                false,
+                "SHA256 校验和不通过（某个词打错了，或结尾校验位不对）".to_string(),
+            ));
+        }
+    }
+    out
 }
 
 /// 输入栏：普通单行输入框的样子
