@@ -85,8 +85,7 @@ pub enum Action {
     AuditCopy,
     AuditFailuresOnly,
     // 恢复
-    RecoveryInput,
-    RecoveryFile,
+    RecoveryEdit,
     RecoveryReplace,
     RecoveryExport,
     // 命令日志
@@ -229,10 +228,11 @@ pub static SECTIONS: &[Section] = &[
     Section {
         ctx: Ctx::Recovery,
         bindings: &[
-            b(&["i"], "输入 24 词", Action::RecoveryInput),
-            b(&["f"], "用私钥文件试解", Action::RecoveryFile),
-            b(&["w"], "把这份身份存到本机", Action::RecoveryReplace),
-            b(&["e"], "导出本机身份的 24 词", Action::RecoveryExport),
+            b(&["j", "<down>"], "下一项", Action::NavDown),
+            b(&["k", "<up>"], "上一项", Action::NavUp),
+            b(&["<enter>"], "编辑这一项", Action::RecoveryEdit),
+            b(&["w"], "把校验过的身份存到本机", Action::RecoveryReplace),
+            b(&["e"], "把本机身份导出成 24 词", Action::RecoveryExport),
         ],
     },
     Section {

@@ -288,33 +288,55 @@ fn read_only_mode_refuses_writes_instead_of_crashing() {
 }
 
 #[test]
-fn mnemonic_input_happens_inline_and_is_masked() {
+fn mnemonic_input_is_a_plain_masked_field() {
     let fx = Fixture::new("input");
     let mut app = fx.app();
-    app.panel = Panel::Recovery;
-    app.dispatch(Action::RecoveryInput);
-    // 不弹窗：没有 Input 模式，输入行就在右侧面板里
+    app.dispatch(Action::SwitchPanel(3));
+    // 选中第一项后按 Enter 才进入输入（不弹窗）
+    app.dispatch(Action::RecoveryEdit);
     assert!(
         !matches!(app.mode, lazysop::app::Mode::Input { .. }),
-        "不该再弹输入框"
+        "不该弹输入框"
     );
+    assert!(app.recovery.edit.is_some(), "Enter 应进入内联输入");
     typ(&mut app, "abandon ability");
-    let screen = render(&mut app, 110, 30);
-    assert!(has(&screen, "已输入 2/24 词"), "\n{screen}");
-    assert!(has(&screen, "▸ 词"), "面板里应有输入行：\n{screen}");
+    let screen = render(&mut app, 110, 34);
+    // 非空格 → *，空格原样
+    assert!(has(&screen, "******* *******"), "\n{screen}");
     // 词本身绝不能出现在屏幕上
     assert!(!has(&screen, "abandon"), "词不该回显：\n{screen}");
+    // 提交后词数不对要给提示
+    app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    let screen = render(&mut app, 110, 34);
+    assert!(has(&screen, "要 24 个词"), "\n{screen}");
 }
 
 #[test]
-fn unknown_word_gets_inline_feedback() {
-    let fx = Fixture::new("wordcheck");
+fn w_and_e_need_a_verified_identity_first() {
+    let fx = Fixture::new("gate");
     let mut app = fx.app();
-    app.panel = Panel::Recovery;
-    app.dispatch(Action::RecoveryInput);
-    typ(&mut app, "abandon nope ");
-    let screen = render(&mut app, 110, 30);
-    assert!(has(&screen, "第 2 个词不在 BIP39 词表里"), "\n{screen}");
+    app.dispatch(Action::SwitchPanel(3));
+    app.dispatch(Action::RecoveryExport);
+    assert!(app.recovery.export_path.is_none(), "没校验过不该导出");
+    app.dispatch(Action::RecoveryReplace);
+    assert!(!app.recovery.pending_write, "没校验过不该进入确认");
+    let screen = render(&mut app, 110, 34);
+    assert!(has(&screen, "先校验一份身份"), "\n{screen}");
+}
+
+#[test]
+fn recovery_items_switch_the_whole_right_panel() {
+    let fx = Fixture::new("items");
+    let mut app = fx.app();
+    app.dispatch(Action::SwitchPanel(3));
+    let first = render(&mut app, 110, 34);
+    assert!(has(&first, "恢复 · 输入 24 词"), "\n{first}");
+    assert!(has(&first, "BIP39"), "\n{first}");
+    app.dispatch(Action::NavDown);
+    let second = render(&mut app, 110, 34);
+    assert!(has(&second, "恢复 · 用私钥试解"), "\n{second}");
+    assert!(has(&second, "ssh-to-age"), "\n{second}");
+    assert!(!has(&second, "BIP39"), "两项的面板不能混在一起：\n{second}");
 }
 
 #[test]
@@ -366,16 +388,11 @@ fn recovery_panel_walks_the_wizard_steps() {
     let mut app = fx.app();
     app.dispatch(Action::SwitchPanel(3));
     let screen = render(&mut app, 120, 30);
-    assert!(has(&screen, "恢复 · 操作"), "\n{screen}");
+    assert!(has(&screen, "恢复 · 输入 24 词"), "\n{screen}");
     assert!(has(&screen, "输入 24 词"), "\n{screen}");
-    assert!(has(&screen, "BIP39"), "\n{screen}");
-    assert!(has(&screen, "导出"), "\n{screen}");
-    assert!(has(&screen, "私钥文件"), "\n{screen}");
-    assert!(has(&screen, "存进本机身份文件"), "w 要有说明：\n{screen}");
-    // 左侧只保留四个键
-    for k in ["i ", "f ", "w ", "e "] {
-        assert!(has(&screen, k), "缺 {k}：\n{screen}");
-    }
+    assert!(has(&screen, "用私钥试解"), "\n{screen}");
+    // w / e 是面板级快捷键（没有校验成功时只提示）
+    assert!(has(&screen, "w / e 要先校验一份身份"), "\n{screen}");
 }
 
 #[test]

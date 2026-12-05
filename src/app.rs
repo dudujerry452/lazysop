@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
 
 use crate::audit::{self, AuditReport};
@@ -244,6 +244,9 @@ impl Tools {
 }
 
 /// 面板 4 里正在输入什么（不弹窗，直接在右侧面板里打字）
+/// 面板 4 的左侧列表：两项，各自对应一整块右侧面板（没有快捷键，选中后 Enter 编辑）
+pub const RECOVERY_ITEMS: [&str; 2] = ["输入 24 词", "用私钥试解"];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EditKind {
     /// 24 个助记词
@@ -262,6 +265,8 @@ pub struct RecoveryState {
     pub derived: Option<String>,
     /// 从私钥文件里读出来的身份（只在内存）
     pub file_loaded: Option<String>,
+    /// 上次试解用的文件路径（只用于显示）
+    pub last_file: Option<PathBuf>,
     /// 最近一次试解走的是哪条路（给左侧 ✓ 用）
     pub tested_via: Option<EditKind>,
     /// 按过一次 w，等第二次确认覆盖
@@ -712,7 +717,7 @@ impl App {
             Panel::Secrets => self.visible_keys().len(),
             Panel::Recipients => self.recipients.len(),
             Panel::Audit => self.audit.visible(self.audit_only_fail).len(),
-            Panel::Recovery => 0,
+            Panel::Recovery => RECOVERY_ITEMS.len(),
         }
     }
 
@@ -1189,8 +1194,8 @@ impl App {
                 self.audit_only_fail = !self.audit_only_fail;
                 self.sel[Panel::Audit.index()] = 0;
             }
-            Action::RecoveryInput => self.begin_recovery_edit(EditKind::Words),
-            Action::RecoveryFile => self.begin_recovery_edit(EditKind::File),
+            // 面板 4 的两项就是"输入 24 词"和"用私钥试解"：Enter 在右侧面板里编辑当前项
+            Action::RecoveryEdit => self.begin_recovery_edit(self.recovery_item()),
             Action::RecoveryReplace => self.request_write_identity(),
             Action::RecoveryExport => self.export_identity(),
             Action::LogUp => {
@@ -1892,8 +1897,8 @@ impl App {
         v.push(kv(
             "副本      ",
             match k.size {
-                Some(b) => format!("{}  ({})", k.path.display(), util::human_bytes(b)),
-                None => format!("{}  （不存在）", k.path.display()),
+                Some(b) => format!("{}  ({})", config::tildify(&k.path), util::human_bytes(b)),
+                None => format!("{}  （不存在）", config::tildify(&k.path)),
             },
         ));
         if let Some(c) = &self.cipher {
@@ -1908,7 +1913,11 @@ impl App {
             ));
             v.push(kv(
                 "文件      ",
-                format!("{}  ({})", c.path.display(), util::human_bytes(c.bytes)),
+                format!(
+                    "{}  ({})",
+                    config::tildify(&c.path),
+                    util::human_bytes(c.bytes)
+                ),
             ));
         }
         v.push(self.rule());
@@ -2081,34 +2090,84 @@ impl App {
         v
     }
 
+    /// 当前选中的是面板 4 的哪一项
+    pub fn recovery_item(&self) -> EditKind {
+        match self.sel[Panel::Recovery.index()] {
+            1 => EditKind::File,
+            _ => EditKind::Words,
+        }
+    }
+
+    /// 右侧面板标题（"恢复 · 输入 24 词"）
+    pub fn recovery_item_title(&self) -> &'static str {
+        RECOVERY_ITEMS[self.sel[Panel::Recovery.index()].min(RECOVERY_ITEMS.len() - 1)]
+    }
+
     fn recovery_lines(&self) -> Vec<Line<'static>> {
+        match self.recovery_item() {
+            EditKind::Words => self.recovery_words_lines(),
+            EditKind::File => self.recovery_file_lines(),
+        }
+    }
+
+    /// 面板 4 底部：w / e 这两条面板级快捷键的状态（两项共用，因为作用于同一份身份）
+    fn recovery_footer(&self, v: &mut Vec<Line<'static>>) {
+        let st = &self.recovery;
+        v.push(Line::from(""));
+        v.push(rule_of(self.main_width));
+        if st.pending_write {
+            v.push(rwarn("再按一次 w 确认覆盖，Esc 或别的键取消"));
+        }
+        if let Some(p) = &st.wrote_identity {
+            v.push(rok(&format!("已写入本机身份文件 {}", config::tildify(p))));
+        }
+        if let Some(p) = &st.export_path {
+            v.push(rok(&format!("24 词已导出到 {}", config::tildify(p))));
+            v.push(rnote("抄到纸上后：shred -u 那个文件"));
+        }
+        let gate = if st.loaded().is_some() {
+            "w 存到本机身份 · e 导出成 24 词"
+        } else {
+            "w / e 要先校验一份身份（24 词或私钥试解成功后才可用）"
+        };
+        v.push(rnote(gate));
+    }
+
+    /// 右侧面板①：输入 24 词
+    fn recovery_words_lines(&self) -> Vec<Line<'static>> {
         let st = &self.recovery;
         let mut v = vec![
-            heading("恢复"),
-            self.rule(),
+            heading("输入 24 词"),
+            rule_of(self.main_width),
             Line::from(Span::styled(
-                "按 i / f / w / e。输入直接在这一栏打字，结果也显示在这里。",
+                "24 个英文单词（空格分隔）→ 校验 BIP39 校验和 → 派生出 age 身份。",
+                Style::default().fg(Theme::DIM),
+            )),
+            Line::from(Span::styled(
+                "词只在内存里：不落盘、不进日志；屏幕上非空格字符显示成 *。",
                 Style::default().fg(Theme::DIM),
             )),
             Line::from(""),
         ];
-
-        // ---- i：24 词 ----
-        v.push(rkey("i", "输入 24 词 → 校验 BIP39 → 派生成 age 身份"));
         match &st.edit {
             Some((EditKind::Words, buf)) => {
-                v.push(rinput("词", &format!("{}{}", masked_words(buf), "▏")));
-                v.push(rnote(&words_hint(buf)));
+                v.push(input_bar(&format!("{}▏", stars(buf))));
+                v.push(rnote("Enter 提交 · Esc 取消 · Ctrl-U 清空 · 空格分隔词语"));
             }
             _ => match (&st.words, &st.derived) {
                 (Some(w), Some(id)) => {
-                    v.push(rnote(&format!(
-                        "已输入 {} 词（只在内存，不落盘、不进日志）· 派生身份指纹 {}",
-                        w.split_whitespace().count(),
+                    v.push(input_bar(&stars(w)));
+                    v.push(rok(&format!(
+                        "校验通过 · 派生身份指纹 {}",
                         id_fingerprint(id)
                     )));
                 }
-                _ => v.push(rnote("按 i 在这一栏输入（不回显，打码成 ●）")),
+                _ => {
+                    v.push(Line::from(Span::styled(
+                        "按 Enter 开始输入",
+                        Style::default().fg(Theme::TEXT),
+                    )));
+                }
             },
         }
         if let Some(e) = &st.error {
@@ -2119,84 +2178,59 @@ impl App {
         {
             v.push(result_line(t));
         }
-        v.push(Line::from(""));
+        self.recovery_footer(&mut v);
+        v
+    }
 
-        // ---- f：私钥文件 ----
-        v.push(rkey(
-            "f",
-            "拿一个私钥文件试解（age 私钥；ssh 私钥会自动经 ssh-to-age 转）",
-        ));
+    /// 右侧面板②：用私钥试解
+    fn recovery_file_lines(&self) -> Vec<Line<'static>> {
+        let st = &self.recovery;
+        let default = config::identity_file_raw(&self.cfg);
+        let mut v = vec![
+            heading("用私钥试解"),
+            rule_of(self.main_width),
+            Line::from(Span::styled(
+                "读一个私钥文件去解当前密文：age 私钥，或 ssh 私钥（自动经 ssh-to-age 转）。",
+                Style::default().fg(Theme::DIM),
+            )),
+            Line::from(Span::styled(
+                "只读这个文件，不会改它、也不会写回任何地方。",
+                Style::default().fg(Theme::DIM),
+            )),
+            Line::from(""),
+        ];
         match &st.edit {
             Some((EditKind::File, buf)) => {
-                v.push(rinput("路径", &format!("{buf}▏")));
-                v.push(rnote("Enter 试解 · Esc 取消 · Ctrl-U 清空"));
+                v.push(input_bar(&format!("{buf}▏")));
+                v.push(rnote("Enter 提交 · Esc 取消 · Ctrl-U 清空"));
             }
-            _ => match ident::identity_file_path(&self.cfg) {
-                Some(p) => v.push(rnote(&format!(
-                    "按 f 在这一栏输入路径（默认 {}）",
-                    p.display()
-                ))),
-                None => v.push(rnote("按 f 在这一栏输入路径")),
+            _ => match &st.file_loaded {
+                Some(_) => {
+                    if let Some(p) = &st.last_file {
+                        v.push(input_bar(&config::tildify(p)));
+                    }
+                }
+                None => {
+                    let hint = match &default {
+                        Some(d) => format!("按 Enter 输入路径（配置文件里的默认值 {d}）"),
+                        None => "按 Enter 输入路径".to_string(),
+                    };
+                    v.push(Line::from(Span::styled(
+                        hint,
+                        Style::default().fg(Theme::TEXT),
+                    )));
+                }
             },
         }
-        if st.tested_via == Some(EditKind::File)
-            && let Some(t) = &st.test
-        {
-            v.push(result_line(t));
-        }
-        v.push(Line::from(""));
-
-        // ---- w：写成本机身份 ----
-        v.push(rkey(
-            "w",
-            "把上面这份身份存进本机身份文件，这台机器以后就用它解密",
-        ));
-        v.push(rnote(&format!(
-            "手上这份：{}",
-            match (&st.derived, &st.file_loaded) {
-                (Some(_), _) => "24 词派生出来的 age 身份".to_string(),
-                (None, Some(_)) => "刚从私钥文件里读到的身份".to_string(),
-                _ => "还没有 —— 先按 i 或 f".to_string(),
+        if st.tested_via == Some(EditKind::File) {
+            if let Some(e) = &st.error {
+                v.push(rbad(e));
             }
-        )));
-        if let (Some(p), Some(_)) = (ident::identity_file_path(&self.cfg), st.loaded()) {
-            v.push(rnote(&format!(
-                "会覆盖 {}（0600；旧的先备份到纸上/离线介质）",
-                p.display()
-            )));
-            if st.pending_write {
-                v.push(rwarn("再按一次 w 确认覆盖，Esc 或别的键取消"));
+            if let Some(t) = &st.test {
+                v.push(result_line(t));
             }
         }
-        if let Some(p) = &st.wrote_identity {
-            v.push(rok(&format!("已写入 {}（0600）", p.display())));
-        }
-        v.push(Line::from(""));
-
-        // ---- e：导出 ----
-        v.push(rkey(
-            "e",
-            "把本机身份导出成 24 词（写到 /dev/shm，屏幕只显示路径）",
-        ));
-        match &st.export_path {
-            Some(p) => {
-                v.push(rok(&format!("24 词在 {}", p.display())));
-                v.push(rnote("抄到纸上后：shred -u 那个文件"));
-            }
-            None => v.push(rnote("按 e 导出（本机身份必须是 age 身份）")),
-        }
-        v.push(Line::from(""));
-
-        v.push(kv(
-            "本机身份  ",
-            match &self.identity {
-                Some(id) => match &self.identity_pubkey {
-                    Some(pk) => format!("{}（{}）公钥 {}", id.name, id.origin, pk),
-                    None => format!("{}（{}）", id.name, id.origin),
-                },
-                None => "无（只读模式）".to_string(),
-            },
-        ));
+        self.recovery_footer(&mut v);
         v
     }
 
@@ -2374,8 +2408,13 @@ impl App {
         self.recovery.pending_write = false;
         let value = match kind {
             EditKind::Words => String::new(),
-            EditKind::File => ident::identity_file_path(&self.cfg)
-                .map(|p| p.display().to_string())
+            // 用配置里写的原样字符串（例如 ~/.config/age/master.key），不摆出用户名
+            EditKind::File => self
+                .recovery
+                .last_file
+                .as_ref()
+                .map(|p| config::tildify(p))
+                .or_else(|| config::identity_file_raw(&self.cfg))
                 .unwrap_or_default(),
         };
         self.recovery.edit = Some((kind, value));
@@ -2528,9 +2567,10 @@ impl App {
             Ok(secret) => {
                 self.masker.add(&secret);
                 self.recovery.file_loaded = Some(secret.clone());
+                self.recovery.last_file = Some(path.clone());
                 self.try_identity(
                     &secret,
-                    &format!("文件 {}", path.display()),
+                    &format!("文件 {}", config::tildify(&path)),
                     Some(EditKind::File),
                 );
                 self.status_ok("已读取这个文件里的身份并试解");
@@ -2538,7 +2578,7 @@ impl App {
             Err(e) => {
                 self.recovery.error = Some(format!("读不到这个文件里的身份：{e}"));
                 self.recovery.same_as_current = Some(false);
-                self.status_err(format!("{}：{e}", path.display()));
+                self.status_err(format!("{}：{e}", config::tildify(&path)));
             }
         }
     }
@@ -2586,7 +2626,7 @@ impl App {
     /// w：把面板 4 手上的身份写进本机身份文件。第一步只是"举起"，第二次才真写。
     fn request_write_identity(&mut self) {
         if self.recovery.loaded().is_none() {
-            self.status_err("先用 i 输入 24 词，或按 f 指一个私钥文件");
+            self.status_err("先校验一份身份：Enter 编辑「输入 24 词」或「用私钥试解」");
             return;
         }
         let Some(path) = ident::identity_file_path(&self.cfg) else {
@@ -2601,7 +2641,10 @@ impl App {
         self.recovery.pending_write = true;
         self.panel = Panel::Recovery;
         self.build_main();
-        self.status_ok(&format!("再按一次 w 就覆盖 {}（Esc 取消）", path.display()));
+        self.status_ok(&format!(
+            "再按一次 w 就覆盖 {}（Esc 取消）",
+            config::tildify(&path)
+        ));
     }
 
     fn write_identity(&mut self) {
@@ -2615,17 +2658,21 @@ impl App {
         match write_private_file(&path, body.as_bytes()) {
             Ok(()) => {
                 self.recovery.wrote_identity = Some(path.clone());
-                self.status_ok(&format!("已写入 {}", path.display()));
+                self.status_ok(&format!("已写入 {}", config::tildify(&path)));
                 self.reload_all(false);
             }
-            Err(e) => self.status_err(format!("写入 {} 失败：{e}", path.display())),
+            Err(e) => self.status_err(format!("写入 {} 失败：{e}", config::tildify(&path))),
         }
         self.build_main();
     }
 
     fn export_identity(&mut self) {
+        if self.recovery.loaded().is_none() {
+            self.status_err("先校验一份身份：Enter 编辑「输入 24 词」或「用私钥试解」");
+            return;
+        }
         let Some(id) = &self.identity else {
-            self.status_err("没有可用身份");
+            self.status_err("本机没有可用身份，导不出 24 词");
             return;
         };
         let Some(mnemonic) = bip39::mnemonic_from_identity(id.secret()) else {
@@ -2713,25 +2760,6 @@ fn rule_of(width: usize) -> Line<'static> {
     ))
 }
 
-fn rkey(key: &str, what: &str) -> Line<'static> {
-    Line::from(vec![
-        Span::styled(
-            format!("{key}  "),
-            Style::default()
-                .fg(Theme::ACCENT)
-                .add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(what.to_string(), Style::default().fg(Theme::STRONG)),
-    ])
-}
-
-fn rinput(label: &str, shown: &str) -> Line<'static> {
-    Line::from(vec![
-        Span::styled(format!("    ▸ {label} "), Style::default().fg(Theme::DIM)),
-        Span::styled(shown.to_string(), Style::default().fg(Theme::MARK)),
-    ])
-}
-
 fn rnote(text: &str) -> Line<'static> {
     Line::from(Span::styled(
         format!("    {text}"),
@@ -2769,34 +2797,20 @@ fn result_line(text: &str) -> Line<'static> {
     ))
 }
 
-/// 输入中的词打码显示：每个词固定 4 个 ●（不泄露词长）
-fn masked_words(v: &str) -> String {
-    let mut out = String::new();
-    for (i, _) in v.split_whitespace().enumerate() {
-        if i == 8 {
-            out.push_str("… ");
-            break;
-        }
-        out.push_str("●●●● ");
-    }
-    out
+/// 输入栏：普通单行输入框的样子
+fn input_bar(shown: &str) -> Line<'static> {
+    Line::from(Span::styled(
+        format!("  › {shown}"),
+        Style::default().fg(Theme::MARK),
+    ))
 }
 
-/// 输入 24 词时的实时提示：词数 + 第一个不在词表里的词
-fn words_hint(v: &str) -> String {
-    let n = v.split_whitespace().count();
-    if let Some((i, w)) = v
-        .split_whitespace()
-        .enumerate()
-        .find(|(_, w)| !bip39::is_word(w))
-    {
-        return format!(
-            "第 {} 个词不在 BIP39 词表里（{} 个字母）· 已输入 {n}/24 词",
-            i + 1,
-            w.chars().count()
-        );
-    }
-    format!("已输入 {n}/24 词 · Enter 校验并试解 · Esc 取消 · Ctrl-U 清空")
+/// 打码：非空格字符 → `*`，空格原样保留（这样能看出词和词的分界）
+fn stars(value: &str) -> String {
+    value
+        .chars()
+        .map(|c| if c == ' ' { ' ' } else { '*' })
+        .collect()
 }
 
 fn kv(label: &str, value: String) -> Line<'static> {

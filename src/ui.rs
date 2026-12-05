@@ -11,7 +11,7 @@ pub use crate::theme::Theme;
 use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
 
-use crate::app::{App, EditKind, Filter, Focus, InputKind, Mode, ScreenMode, StatusKind};
+use crate::app::{App, Filter, Focus, InputKind, Mode, ScreenMode, StatusKind};
 use crate::keymap::{self, Ctx};
 use crate::model::{AuditKind, Panel};
 use crate::util;
@@ -406,45 +406,36 @@ fn list_lines(app: &App, width: usize) -> Vec<Line<'static>> {
         }
         Panel::Recovery => {
             let st = &app.recovery;
-            let rows: [(&str, bool, &str); 4] = [
-                ("i", st.words.is_some(), "输入 24 词"),
-                ("f", st.file_loaded.is_some(), "用私钥文件试解"),
-                ("w", st.wrote_identity.is_some(), "存到本机身份"),
-                ("e", st.export_path.is_some(), "导出成 24 词"),
-            ];
-            for (k, ok, desc) in rows {
-                let active = matches!(&st.edit, Some((kind, _)) if
-                    (*kind == EditKind::Words && k == "i") || (*kind == EditKind::File && k == "f"));
+            let cur = app.sel[Panel::Recovery.index()];
+            for (i, name) in crate::app::RECOVERY_ITEMS.iter().enumerate() {
+                let selected = i == cur;
+                let done = match i {
+                    0 => st.derived.is_some(),
+                    _ => st.file_loaded.is_some(),
+                };
+                let editing = matches!(&st.edit, Some((kind, _)) if *kind == app.recovery_item());
                 let mut spans = gutter(
                     Span::styled(
-                        if ok {
-                            "✓"
-                        } else if active {
-                            "▸"
-                        } else {
-                            "·"
-                        },
-                        if ok {
+                        if done { "✓" } else { " " },
+                        if done {
                             Style::default().fg(Theme::OK)
-                        } else if active {
-                            Style::default().fg(Theme::WARN)
                         } else {
                             Theme::hint()
                         },
                     ),
-                    false,
+                    selected,
                 );
                 spans.push(Span::styled(
-                    format!("{k} "),
-                    Style::default().fg(Theme::ACCENT),
-                ));
-                spans.push(Span::styled(
-                    desc.to_string(),
-                    if active {
-                        Style::default().fg(Theme::MARK)
-                    } else {
-                        Theme::value()
-                    },
+                    format!(
+                        "{}{}",
+                        name,
+                        if selected && editing {
+                            "  （编辑中）"
+                        } else {
+                            ""
+                        }
+                    ),
+                    text_style(selected, false),
                 ));
                 out.push(Line::from(spans));
             }
@@ -484,9 +475,9 @@ fn window_offset(len: usize, sel: usize, height: usize) -> usize {
 // ---------------- 主面板 ----------------
 
 fn draw_main(f: &mut Frame, app: &App, area: Rect) {
-    // 面板 4 的右侧不是"列表"，是四个键各自的说明 + 输入行 + 结果
+    // 面板 4 的右侧不是"列表"，是选中那一项自己的面板
     let right = if app.panel == Panel::Recovery && app.focus == Focus::List {
-        "操作"
+        app.recovery_item_title()
     } else {
         focus_name(app.focus)
     };
@@ -909,14 +900,7 @@ fn draw_message(f: &mut Frame, app: &App, area: Rect) {
 
 // ---------------- 路径缩写 ----------------
 
-/// `/home/dudujerry/x` → `~/x`（状态区窄，能省 4 列）
+/// `/home/<你>/x` → `~/x`（状态区窄；也不把用户名摆到屏幕上）
 pub fn short_path(p: &std::path::Path) -> String {
-    let s = p.display().to_string();
-    if let Some(home) = std::env::var_os("HOME") {
-        let home = home.to_string_lossy().to_string();
-        if let Some(rest) = s.strip_prefix(&home) {
-            return format!("~{rest}");
-        }
-    }
-    s
+    crate::config::tildify(p)
 }

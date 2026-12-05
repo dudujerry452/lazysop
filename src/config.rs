@@ -309,6 +309,30 @@ impl Config {
     }
 }
 
+/// 反过来：把 `$HOME` 前缀换回 `~`（只用于显示，不改变真实路径）
+pub fn tildify(p: &Path) -> String {
+    let s = p.display().to_string();
+    if let Some(home) = std::env::var_os("HOME") {
+        let home = home.to_string_lossy().to_string();
+        if s == home {
+            return "~".to_string();
+        }
+        if let Some(rest) = s.strip_prefix(&format!("{home}/")) {
+            return format!("~/{rest}");
+        }
+    }
+    s
+}
+
+/// 配置里写的原始字符串（保留 `~`，不要展开后显示）
+pub fn identity_file_raw(cfg: &Config) -> Option<String> {
+    cfg.sops
+        .identity
+        .iter()
+        .find(|c| !c.file.trim().is_empty())
+        .map(|c| c.file.trim().to_string())
+}
+
 /// `~` 展开（配置里的路径惯例）
 pub fn expand(p: &str) -> PathBuf {
     let p = p.trim();
