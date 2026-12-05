@@ -13,6 +13,9 @@ pub struct AuditReport {
     pub ok: bool,
     /// 命令退出码（0 = 没问题；1 = 有发现；2 = 环境/求值错误）
     pub exit: Option<i32>,
+    /// 这次审计里有没有"声明清单"的结论（看到 ① 那一节就算有）。
+    /// ① 列出的是「密文有、声明没有」的键，所以 ① 为空 ⇒ 其余键都在清单里。
+    pub declaration_known: bool,
     pub ran_at: Option<String>,
 }
 
@@ -62,6 +65,7 @@ pub fn parse(text: &str) -> AuditReport {
     let mut items = Vec::new();
     let mut declared: BTreeMap<String, bool> = BTreeMap::new();
     let mut section = String::new();
+    let mut saw_declaration_section = false;
 
     for line in text.lines() {
         let t = line.trim();
@@ -70,6 +74,9 @@ pub fn parse(text: &str) -> AuditReport {
         }
         if t.starts_with("==") {
             section = t.to_string();
+            if section.contains('①') {
+                saw_declaration_section = true;
+            }
             items.push(AuditItem {
                 kind: AuditKind::Info,
                 text: t.to_string(),
@@ -123,9 +130,9 @@ pub fn parse(text: &str) -> AuditReport {
             } else if section.contains('②') {
                 // ② 悬空声明：声明了但密文没有
                 declared.insert(k.clone(), true);
-            } else if section.contains('③') {
-                let used = kind == AuditKind::Ok;
-                declared.entry(k.clone()).or_insert(used);
+            } else if section.contains('③') && kind == AuditKind::Ok {
+                // ③ 的 ✓ = 有人引用它；`-` 只是"没人用"，不代表没声明（① 才代表）
+                declared.entry(k.clone()).or_insert(true);
             }
         }
 
@@ -145,6 +152,7 @@ pub fn parse(text: &str) -> AuditReport {
         raw: text.to_string(),
         ok,
         exit: None,
+        declaration_known: saw_declaration_section,
         ran_at: Some(crate::util::local_hms()),
     }
 }
@@ -190,7 +198,9 @@ mod tests {
         assert_eq!(r.failures(), 0);
         assert!(r.items.iter().any(|i| i.text.contains("① 孤儿")));
         assert_eq!(r.declared.get("deepseek_api_key"), Some(&true));
-        assert_eq!(r.declared.get("orphan_key"), Some(&false));
+        // ③ 里的 `-` 只是"没人引用"，不是"没声明"
+        assert_eq!(r.declared.get("orphan_key"), None);
+        assert!(r.declaration_known, "①「✓ 无」说明声明清单是完整的");
     }
 
     #[test]
@@ -213,6 +223,18 @@ mod tests {
             .filter_map(|i| i.key.as_deref())
             .collect();
         assert_eq!(keys, vec!["orphan_a", "orphan_b"]);
+    }
+
+    #[test]
+    fn empty_orphan_section_means_everything_is_declared() {
+        let text = "== ① 孤儿（密文有、没声明）==\n   ✓ 无\n== ③ 引用方 ==\n   - lonely_key   ← 无人使用\n";
+        let r = parse(text);
+        assert!(r.declaration_known, "看到 ① 就该知道声明清单是完整的");
+        assert_eq!(
+            r.declared.get("lonely_key"),
+            None,
+            "③ 的 - 只是没人用，不能当成未声明"
+        );
     }
 
     #[test]

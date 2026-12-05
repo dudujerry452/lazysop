@@ -488,10 +488,25 @@ impl App {
             return;
         };
         let names = cipher.keys.clone();
-        self.keys = state::compute(&self.cfg, &names, Some(&self.values), &self.audit.declared);
+        // 声明状态：audit 明确点名"未声明"的就用它的结论；否则只要这次审计跑过 ① 那一节，
+        // 就说明剩下的键都在 sops.secrets 清单里（① 列的就是差集）。
+        let declared: BTreeMap<String, bool> = names
+            .iter()
+            .map(|n| {
+                (
+                    n.clone(),
+                    self.audit
+                        .declared
+                        .get(n)
+                        .copied()
+                        .unwrap_or(self.audit.declaration_known),
+                )
+            })
+            .collect();
+        self.keys = state::compute(&self.cfg, &names, Some(&self.values), &declared);
         if self.values.is_empty() {
             // 没有身份：values 为空，state::compute 会把存在的判成 UNKNOWN
-            self.keys = state::compute(&self.cfg, &names, None, &self.audit.declared);
+            self.keys = state::compute(&self.cfg, &names, None, &declared);
         }
     }
 
@@ -803,6 +818,7 @@ impl App {
                 }
             }
         }
+        self.main.scroll = 0;
         self.build_main();
     }
 
@@ -1129,6 +1145,7 @@ impl App {
                 } else {
                     self.sel[self.panel.index()] = 0;
                     self.main.scroll = 0;
+                    self.build_main();
                 }
             }
             Action::ListBottom => {
@@ -1137,8 +1154,8 @@ impl App {
                 } else {
                     let i = self.panel.index();
                     self.sel[i] = self.list_len().saturating_sub(1);
-                    let max = self.main.lines.len().saturating_sub(1);
-                    self.main.scroll = max;
+                    self.main.scroll = 0;
+                    self.build_main();
                 }
             }
             Action::RangeStart => {
