@@ -295,30 +295,6 @@ fn input_popup_masks_mnemonic_and_counts_words() {
 }
 
 #[test]
-fn history_panel_renders_commits() {
-    let fx = Fixture::new("history");
-    let mut app = fx.app();
-    app.cfg.history.enable = true;
-    app.history = vec![
-        lazysop::model::Commit {
-            sha: "abcdef1234567890".into(),
-            subject: "加了一个键".into(),
-        },
-        lazysop::model::Commit {
-            sha: "0123456789abcdef".into(),
-            subject: "轮换 master".into(),
-        },
-    ];
-    app.panel = Panel::History;
-    app.dispatch(Action::NavDown);
-    let screen = render(&mut app, 120, 30);
-    assert!(has(&screen, "3 历史 2"), "\n{screen}");
-    assert!(has(&screen, "abcdef1"));
-    assert!(has(&screen, "加了一个键"));
-    assert!(has(&screen, "0123456"), "第二条提交没显示");
-}
-
-#[test]
 fn audit_panel_shows_failures_and_detail() {
     let fx = Fixture::new("audit");
     let mut app = fx.app();
@@ -329,7 +305,7 @@ fn audit_panel_shows_failures_and_detail() {
     app.panel = Panel::Audit;
     app.dispatch(Action::AuditDetail);
     let screen = render(&mut app, 120, 30);
-    assert!(has(&screen, "4 审计"), "\n{screen}");
+    assert!(has(&screen, "3 审计"), "\n{screen}");
     assert!(has(&screen, "✗"), "失败条目没显示");
     assert!(has(&screen, "orphan_key"));
     assert!(has(&screen, "结论"), "审计详情缺结论行");
@@ -341,10 +317,11 @@ fn recovery_panel_walks_the_wizard_steps() {
     let mut app = fx.app();
     app.panel = Panel::Recovery;
     let screen = render(&mut app, 120, 30);
-    assert!(has(&screen, "5 恢复"), "\n{screen}");
-    assert!(has(&screen, "按 i 输入 24 词"));
+    assert!(has(&screen, "4 恢复"), "\n{screen}");
+    assert!(has(&screen, "输入 24 词"), "\n{screen}");
     assert!(has(&screen, "BIP39"));
     assert!(has(&screen, "导出当前身份"));
+    assert!(has(&screen, "私钥文件"), "应提示可以用私钥文件试解");
 }
 
 #[test]

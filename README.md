@@ -57,9 +57,9 @@ M1–M6 已实现（不是骨架，能对真实 secrets 文件跑）：
 |---|---|---|
 | M1 | 三态判定（content 级）、5 面板、主面板明细、命令行日志、搜索/区间选择、帮助弹窗 | ✅ |
 | M2 | 编辑 / 新建 / 删除 / 复制 / 声明片段 / 失败弹窗 | ✅ |
-| M3 | 收件人（头部 ∪ 别名）、历史（只提取键名）、rotate / updatekeys | ✅ |
+| M3 | 收件人（头部 ∪ 别名）、rotate / updatekeys | ✅（历史面板已删：没用） |
 | M4 | 激活（挂起 TUI、流式输出、结束后重算 + 残留告警） | ✅ |
-| M5 | 恢复向导（BIP39 → bech32 → 试解 → 比对 → 写回），导出 24 词到 /dev/shm | ✅ |
+| M5 | 恢复向导：24 词 → age 身份（BIP39/bech32）、**或直接用某个私钥文件试解**、写回、导出 24 词 | ✅ |
 | M6 | 配置热重载（`R`）、`custom_commands`、漂移摘要（`!N 未声明`） | ✅ |
 
 ### 与原需求书的实测偏差
@@ -79,7 +79,7 @@ M1–M6 已实现（不是骨架，能对真实 secrets 文件跑）：
    只在 **cwd** 里找 `.sops.yaml`（cwd 不对就 `config file not found`，退出码 1，
    哪怕文件路径是绝对的、文件所在目录里也有 `.sops.yaml`）。
    `workdir` 因此仍然必须是仓库根：`updatekeys`、`git`（status/diff/log/show）、
-   `audit.command`（脚本自己跑 `git rev-parse` 和 `nix eval .#…`）、`history.command`、
+   `audit.command`（脚本自己跑 `git rev-parse` 等）、
    `activate.command`、`:` shell 都以它为 cwd。
 
 ### 审计面板是什么

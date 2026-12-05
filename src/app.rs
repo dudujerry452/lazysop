@@ -22,7 +22,7 @@ use crate::gitx;
 use crate::ident::{self, Identity, Probe};
 use crate::keymap::{self, Action, Ctx};
 use crate::mask::Masker;
-use crate::model::{AuditKind, Commit, KeyState, Panel, RecipientRow, SecretKey, Summary};
+use crate::model::{AuditKind, KeyState, Panel, RecipientRow, SecretKey, Summary};
 use crate::proc::{Cmd, Out};
 use crate::shm;
 use crate::sops::{self, OpError, Sops};
@@ -165,6 +165,7 @@ pub enum InputKind {
     Shell,
     Search,
     Mnemonic,
+    IdentityFile,
     Recipient,
 }
 
@@ -184,15 +185,6 @@ pub enum Bg {
         stderr: String,
     },
     AuditFailed(String),
-    History {
-        commits: Vec<Commit>,
-        dur: std::time::Duration,
-    },
-    HistoryDetail {
-        sha: String,
-        added: Vec<String>,
-        removed: Vec<String>,
-    },
     Shell {
         title: String,
         argv: Vec<String>,
@@ -287,8 +279,6 @@ pub struct App {
 
     pub audit: AuditReport,
     pub audit_only_fail: bool,
-    pub history: Vec<Commit>,
-    pub history_note: String,
     pub recovery: RecoveryState,
 
     pub panel: Panel,
@@ -346,8 +336,6 @@ impl App {
             recipients: Vec::new(),
             audit: AuditReport::default(),
             audit_only_fail: false,
-            history: Vec::new(),
-            history_note: String::new(),
             recovery: RecoveryState::default(),
             panel: Panel::Secrets,
             focus: Focus::List,
@@ -378,7 +366,6 @@ impl App {
         app.log.visible = app.cfg.ui.show_command_log;
         app.reload_all(true);
         app.spawn_audit();
-        app.spawn_history();
         app.build_main();
         if !app.problems.is_empty() {
             let body = app.problems.clone();
@@ -557,7 +544,7 @@ impl App {
         self.build_main();
     }
 
-    /// audit 与 history 是慢命令，放后台线程（不阻塞按键）
+    /// audit 是慢命令（要跑外部脚本），放后台线程（不阻塞按键）
     pub fn spawn_audit(&mut self) {
         if self.cfg.audit.command.trim().is_empty() {
             self.audit = AuditReport::default();
@@ -595,24 +582,6 @@ impl App {
                     let _ = tx.send(Bg::AuditFailed(format!("审计命令起不来：{e}")));
                 }
             }
-        });
-    }
-
-    pub fn spawn_history(&mut self) {
-        if !self.cfg.history.enable || self.cfg.history.command.trim().is_empty() {
-            self.history.clear();
-            return;
-        }
-        let cmd = self.cfg.history.command.clone();
-        let wd = self.cfg.workdir();
-        let tx = self.tx.clone();
-        std::thread::spawn(move || {
-            let started = std::time::Instant::now();
-            let commits = gitx::history(&wd, &cmd);
-            let _ = tx.send(Bg::History {
-                commits,
-                dur: started.elapsed(),
-            });
         });
     }
 
@@ -657,30 +626,6 @@ impl App {
                 Bg::AuditFailed(e) => {
                     self.audit = AuditReport::default();
                     self.status_err(e);
-                }
-                Bg::History { commits, dur } => {
-                    let argv = vec![
-                        "sh".to_string(),
-                        "-c".to_string(),
-                        self.cfg.history.command.clone(),
-                    ];
-                    self.log_simple("history", argv, true, dur, "");
-                    self.history = commits;
-                    let i = Panel::History.index();
-                    self.sel[i] = self.sel[i].min(self.history.len().saturating_sub(1));
-                }
-                Bg::HistoryDetail {
-                    sha,
-                    added,
-                    removed,
-                } => {
-                    self.main = MainView {
-                        lines: self.history_detail_lines(&sha, &added, &removed),
-                        scroll: 0,
-                        reveal: false,
-                        revealed_key: None,
-                    };
-                    self.focus = Focus::Main;
                 }
                 Bg::Shell {
                     title,
@@ -745,7 +690,6 @@ impl App {
         match self.panel {
             Panel::Secrets => self.visible_keys().len(),
             Panel::Recipients => self.recipients.len(),
-            Panel::History => self.history.len(),
             Panel::Audit => self.audit.visible(self.audit_only_fail).len(),
             Panel::Recovery => 0,
         }
@@ -836,7 +780,6 @@ impl App {
         let ctx = match self.ctx() {
             Ctx::Secrets => "secrets",
             Ctx::Recipients => "recipients",
-            Ctx::History => "history",
             Ctx::Audit => "audit",
             Ctx::Recovery => "recovery",
             _ => "global",
@@ -853,7 +796,6 @@ impl App {
             Focus::List => match self.panel {
                 Panel::Secrets => Ctx::Secrets,
                 Panel::Recipients => Ctx::Recipients,
-                Panel::History => Ctx::History,
                 Panel::Audit => Ctx::Audit,
                 Panel::Recovery => Ctx::Recovery,
             },
@@ -1195,13 +1137,6 @@ impl App {
                 self.reload_all(false);
                 self.status_ok("已重读密文头部");
             }
-            Action::HistoryDetail => self.request_history_detail(),
-            Action::CopySha => {
-                if let Some(c) = self.history.get(self.sel[Panel::History.index()]) {
-                    let sha = c.sha.clone();
-                    self.copy(&sha, "commit sha");
-                }
-            }
             Action::AuditRerun => {
                 self.spawn_audit();
                 self.status_ok("审计在后台跑，完成后自动更新");
@@ -1222,6 +1157,18 @@ impl App {
                 self.sel[Panel::Audit.index()] = 0;
             }
             Action::RecoveryInput => self.mode = self.mnemonic_input(),
+            Action::RecoveryFile => {
+                let default = ident::identity_file_path(&self.cfg)
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_default();
+                self.mode = Mode::Input {
+                    prompt: "私钥文件".into(),
+                    help: "age 私钥（AGE-SECRET-KEY-…）或 ssh 私钥；只用来试解，不会写回".into(),
+                    value: default,
+                    echo: true,
+                    kind: InputKind::IdentityFile,
+                };
+            }
             Action::RecoveryVerify => self.recovery_verify(),
             Action::RecoveryReplace => self.request_write_identity(),
             Action::RecoveryExport => self.export_identity(),
@@ -1403,7 +1350,6 @@ impl App {
                 }
                 Panel::Recipients => self.copy_name(),
                 Panel::Audit => self.dispatch(Action::AuditCopy),
-                Panel::History => self.dispatch(Action::CopySha),
                 Panel::Recovery => {}
             },
         }
@@ -1597,31 +1543,6 @@ impl App {
             ],
             ConfirmAction::OpenEditor,
         );
-    }
-
-    fn request_history_detail(&mut self) {
-        let Some(c) = self.history.get(self.sel[Panel::History.index()]) else {
-            return;
-        };
-        let sha = c.sha.clone();
-        let wd = self.cfg.workdir();
-        let rel = self.cfg.file_rel();
-        let tx = self.tx.clone();
-        self.main = MainView {
-            lines: vec![Line::from(format!("读 {sha} 的键名变动…"))],
-            scroll: 0,
-            reveal: false,
-            revealed_key: None,
-        };
-        self.focus = Focus::Main;
-        std::thread::spawn(move || {
-            let (added, removed) = gitx::changed_keys(&wd, &rel, &sha);
-            let _ = tx.send(Bg::HistoryDetail {
-                sha,
-                added,
-                removed,
-            });
-        });
     }
 
     fn run_confirm(&mut self, action: ConfirmAction) {
@@ -1830,6 +1751,21 @@ impl App {
                 self.sel[self.panel.index()] = 0;
                 self.build_main();
             }
+            InputKind::IdentityFile => {
+                let path = crate::config::expand(value.trim());
+                match ident::identity_from_file(&path) {
+                    Ok(secret) => {
+                        self.masker.add(&secret);
+                        self.try_identity(&secret, &format!("文件 {}", path.display()));
+                    }
+                    Err(e) => {
+                        self.recovery.test = Some(format!("✗ 读不到身份：{e}"));
+                        self.recovery.same_as_current = Some(false);
+                    }
+                }
+                self.panel = Panel::Recovery;
+                self.build_main();
+            }
             InputKind::Mnemonic => {
                 let words = value.trim().to_string();
                 self.masker.add_phrase(&words);
@@ -1943,7 +1879,6 @@ impl App {
             Focus::List => match self.panel {
                 Panel::Secrets => self.secret_detail_lines(),
                 Panel::Recipients => self.recipient_detail_lines(),
-                Panel::History => self.history_lines(),
                 Panel::Audit => self.audit_detail_lines(),
                 Panel::Recovery => self.recovery_lines(),
             },
@@ -2125,77 +2060,6 @@ impl App {
         v
     }
 
-    fn history_lines(&self) -> Vec<Line<'static>> {
-        if !self.cfg.history.enable {
-            return text_lines("历史面板未启用（配置里 `history.enable = false`）。");
-        }
-        if self.history.is_empty() {
-            return text_lines("没有历史（或命令还没返回）。");
-        }
-        let Some(c) = self.history.get(self.sel[Panel::History.index()]) else {
-            return Vec::new();
-        };
-        let mut v = vec![
-            kv("commit    ", c.sha.clone()),
-            kv("说明      ", c.subject.clone()),
-            Line::from(""),
-            Line::from(vec![
-                Span::styled("<enter>", Style::default().fg(Color::Cyan)),
-                Span::styled(
-                    " 看这次提交改了哪些键名（只提取键名，不显示值）",
-                    Style::default().fg(Color::DarkGray),
-                ),
-            ]),
-        ];
-        if !self.history_note.is_empty() {
-            v.push(Line::from(""));
-            v.push(Line::from(self.history_note.clone()));
-        }
-        v
-    }
-
-    fn history_detail_lines(
-        &self,
-        sha: &str,
-        added: &[String],
-        removed: &[String],
-    ) -> Vec<Line<'static>> {
-        let mut v = vec![heading(format!("commit {sha}")), self.rule()];
-        v.push(Line::from(Span::styled(
-            "只显示键名变动",
-            Style::default().fg(Color::DarkGray),
-        )));
-        v.push(Line::from(""));
-        v.push(Line::from(Span::styled(
-            format!("新增键名（{}）", added.len()),
-            Style::default().fg(Color::Green),
-        )));
-        for k in added {
-            v.push(Line::from(format!("  + {k}")));
-        }
-        if added.is_empty() {
-            v.push(Line::from(Span::styled(
-                "  （无）",
-                Style::default().fg(Color::DarkGray),
-            )));
-        }
-        v.push(Line::from(""));
-        v.push(Line::from(Span::styled(
-            format!("删除键名（{}）", removed.len()),
-            Style::default().fg(Color::Red),
-        )));
-        for k in removed {
-            v.push(Line::from(format!("  - {k}")));
-        }
-        if removed.is_empty() {
-            v.push(Line::from(Span::styled(
-                "  （无）",
-                Style::default().fg(Color::DarkGray),
-            )));
-        }
-        v
-    }
-
     fn audit_detail_lines(&self) -> Vec<Line<'static>> {
         if self.cfg.audit.command.trim().is_empty() {
             return text_lines("没有配置 `audit.command`：审计面板只显示空。");
@@ -2310,6 +2174,19 @@ impl App {
             match &st.wrote_identity {
                 Some(p) => format!("已写入 {}", p.display()),
                 None => "按 `w` 把它写成本机身份文件（需确认）".to_string(),
+            },
+        ));
+        v.push(kv(
+            "或        ",
+            match &self
+                .cfg
+                .sops
+                .identity
+                .iter()
+                .find(|i| !i.file.trim().is_empty())
+            {
+                Some(i) => format!("按 `f` 用私钥文件试解（默认 {}）", i.file),
+                None => "按 `f` 用某个私钥文件试解（age 或 ssh 私钥）".to_string(),
             },
         ));
         v.push(Line::from(""));
@@ -2526,29 +2403,34 @@ impl App {
             self.status_err("还没有可用的派生身份（先按 i 输入 24 词）");
             return;
         };
+        self.try_identity(&id, "24 词派生的身份");
+        self.status_ok("试解完成");
+    }
+
+    /// 拿一份身份去试解当前文件，并和本机身份比对（面板 5 的"文件 / 24 词"两条路共用）
+    fn try_identity(&mut self, secret: &str, source: &str) {
         let ops = Sops::new(&self.cfg, None);
-        let text = match ops.try_decrypt_with(&id) {
+        let text = match ops.try_decrypt_with(secret) {
             Ok(_) => {
                 let same = self
                     .identity
                     .as_ref()
-                    .map(|cur| cur.same_as(&id))
+                    .map(|cur| cur.same_as(secret))
                     .unwrap_or(false);
                 self.recovery.same_as_current = Some(same);
                 if same {
-                    "✓ 能解当前文件（1/1），并且与本机身份是同一把 key".to_string()
+                    format!("✓ {source}：能解当前文件，并且与本机身份是同一把 key")
                 } else {
-                    "✓ 能解当前文件（1/1），但是另一把 key（不是本机身份）".to_string()
+                    format!("✓ {source}：能解当前文件，但是另一把 key（不是本机身份）")
                 }
             }
             Err(e) => {
                 self.recovery.same_as_current = Some(false);
-                format!("✗ 解不开这个文件：{e}")
+                format!("✗ {source}：解不开这个文件（{e}）")
             }
         };
         self.recovery.test = Some(text);
         self.build_main();
-        self.status_ok("试解完成");
     }
 
     fn request_write_identity(&mut self) {

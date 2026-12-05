@@ -8,7 +8,6 @@ pub enum Ctx {
     Global,
     Secrets,
     Recipients,
-    History,
     Audit,
     Recovery,
     Main,
@@ -21,7 +20,6 @@ impl Ctx {
             Ctx::Global => "全局",
             Ctx::Secrets => "Secrets 面板",
             Ctx::Recipients => "收件人面板",
-            Ctx::History => "历史面板",
             Ctx::Audit => "审计面板",
             Ctx::Recovery => "恢复面板",
             Ctx::Main => "主面板",
@@ -81,9 +79,6 @@ pub enum Action {
     AddRecipient,
     RemoveRecipient,
     ReloadHeader,
-    // 历史
-    HistoryDetail,
-    CopySha,
     // 审计
     AuditRerun,
     AuditDetail,
@@ -91,6 +86,7 @@ pub enum Action {
     AuditFailuresOnly,
     // 恢复
     RecoveryInput,
+    RecoveryFile,
     RecoveryVerify,
     RecoveryReplace,
     RecoveryExport,
@@ -123,9 +119,8 @@ pub static SECTIONS: &[Section] = &[
         bindings: &[
             b(&["1"], "Secrets 面板", Action::SwitchPanel(0)),
             b(&["2"], "收件人面板", Action::SwitchPanel(1)),
-            b(&["3"], "历史面板", Action::SwitchPanel(2)),
-            b(&["4"], "审计面板", Action::SwitchPanel(3)),
-            b(&["5"], "恢复面板", Action::SwitchPanel(4)),
+            b(&["3"], "审计面板", Action::SwitchPanel(2)),
+            b(&["4"], "恢复面板", Action::SwitchPanel(3)),
             b(&["["], "上一个面板", Action::PrevTab),
             b(&["]"], "下一个面板", Action::NextTab),
             b(&["?"], "键位帮助", Action::Help),
@@ -219,19 +214,6 @@ pub static SECTIONS: &[Section] = &[
                 Action::RemoveRecipient,
             ),
             b(&["r"], "重读密文头部", Action::ReloadHeader),
-        ],
-    },
-    Section {
-        ctx: Ctx::History,
-        bindings: &[
-            b(&["j"], "下一条", Action::NavDown),
-            b(&["k"], "上一条", Action::NavUp),
-            b(
-                &["<enter>"],
-                "看该次提交改了哪些键名（不显示值）",
-                Action::HistoryDetail,
-            ),
-            b(&["y"], "复制 commit sha", Action::CopySha),
         ],
     },
     Section {

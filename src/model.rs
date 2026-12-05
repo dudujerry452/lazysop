@@ -61,16 +61,14 @@ pub struct SecretKey {
 pub enum Panel {
     Secrets,
     Recipients,
-    History,
     Audit,
     Recovery,
 }
 
 impl Panel {
-    pub const ALL: [Panel; 5] = [
+    pub const ALL: [Panel; 4] = [
         Panel::Secrets,
         Panel::Recipients,
-        Panel::History,
         Panel::Audit,
         Panel::Recovery,
     ];
@@ -83,7 +81,6 @@ impl Panel {
         match self {
             Panel::Secrets => "Secrets",
             Panel::Recipients => "收件人",
-            Panel::History => "历史",
             Panel::Audit => "审计",
             Panel::Recovery => "恢复",
         }

@@ -16,7 +16,6 @@ pub struct Config {
     pub recipients: BTreeMap<String, String>,
     pub activate: Activate,
     pub audit: Audit,
-    pub history: History,
     pub recovery: Recovery,
     pub ui: Ui,
     /// 对齐 lazygit 的 customCommands（FR-51）
@@ -33,7 +32,7 @@ pub struct CustomCommand {
     pub description: String,
     /// shell 命令（在 `sops.workdir` 下跑，输出进命令日志并自动打码）
     pub command: String,
-    /// `global`（默认）/ `secrets` / `recipients` / `history` / `audit` / `recovery`
+    /// `global`（默认）/ `secrets` / `recipients` / `audit` / `recovery`
     pub context: String,
 }
 
@@ -83,13 +82,6 @@ pub struct Audit {
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
-pub struct History {
-    pub enable: bool,
-    pub command: String,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(default)]
 pub struct Recovery {
     pub mode: String,
     pub command: String,
@@ -130,15 +122,6 @@ impl Default for Audit {
         Audit {
             command: String::new(),
             timeout: 120,
-        }
-    }
-}
-
-impl Default for History {
-    fn default() -> Self {
-        History {
-            enable: false,
-            command: "git log --oneline -n 100".into(),
         }
     }
 }
@@ -390,7 +373,6 @@ clipboard_clear_sec = 5
         assert_eq!(cfg.ui.clipboard_clear_sec, 5);
         // 没写的字段走默认值
         assert_eq!(cfg.state.compare, "content");
-        assert!(!cfg.history.enable);
         assert!(
             validate(&cfg).is_empty(),
             "校验不该报错：{:?}",

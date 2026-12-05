@@ -290,7 +290,6 @@ fn list_title(app: &App) -> String {
             s
         }
         Panel::Recipients => format!("{}", app.recipients.len()),
-        Panel::History => format!("{}", app.history.len()),
         Panel::Audit => format!(
             "{}{}{}",
             app.audit.items.len(),
@@ -371,36 +370,6 @@ fn list_lines(app: &App, width: usize) -> Vec<Line<'static>> {
                 out.push(Line::from(spans));
             }
         }
-        Panel::History => {
-            for (pos, c) in app.history.iter().enumerate() {
-                let selected = pos == sel;
-                let short = if c.sha.len() > 7 { &c.sha[..7] } else { &c.sha };
-                let mut spans = gutter(
-                    Span::styled(
-                        "·",
-                        if selected {
-                            Theme::selected()
-                        } else {
-                            Theme::hint()
-                        },
-                    ),
-                    selected,
-                );
-                spans.push(Span::styled(
-                    format!("{short} "),
-                    if selected {
-                        Theme::selected()
-                    } else {
-                        Style::default().fg(Theme::ACCENT)
-                    },
-                ));
-                spans.push(Span::styled(
-                    pad(&c.subject, width.saturating_sub(11)),
-                    text_style(selected, false),
-                ));
-                out.push(Line::from(spans));
-            }
-        }
         Panel::Audit => {
             for (pos, item) in app.audit.visible(app.audit_only_fail).iter().enumerate() {
                 let selected = pos == sel;
@@ -431,11 +400,12 @@ fn list_lines(app: &App, width: usize) -> Vec<Line<'static>> {
         }
         Panel::Recovery => {
             let done = app.recovery.derived.is_some();
-            let steps: [(&str, bool, &str); 5] = [
-                ("1", app.recovery.words.is_some(), "按 i 输入 24 词"),
-                ("2", done, "BIP39 校验和"),
-                ("3", app.recovery.test.is_some(), "<enter> 试解 + 比对"),
-                ("4", app.recovery.wrote_identity.is_some(), "w 写成本机身份"),
+            let steps: [(&str, bool, &str); 6] = [
+                ("i", app.recovery.words.is_some(), "输入 24 词"),
+                ("f", app.recovery.test.is_some(), "私钥文件试解"),
+                ("B", done, "BIP39 校验和"),
+                ("↵", app.recovery.test.is_some(), "试解 + 比对"),
+                ("w", app.recovery.wrote_identity.is_some(), "写成本机身份"),
                 ("E", app.recovery.export_path.is_some(), "导出当前身份"),
             ];
             for (k, ok, desc) in steps {

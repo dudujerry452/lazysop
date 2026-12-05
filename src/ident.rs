@@ -172,6 +172,12 @@ fn first_word(s: &str) -> String {
     s.split_whitespace().next().unwrap_or("命令").to_string()
 }
 
+/// 从文件里读一个身份：age 私钥，或 ssh 私钥（借 ssh-to-age 转，F5）。
+/// 面板 5 的"用某个私钥文件试解"走这里。
+pub fn identity_from_file(path: &Path) -> Result<String, String> {
+    load_file(path)
+}
+
 /// 身份文件（recovery 替换本机身份时要知道写哪儿）
 pub fn identity_file_path(cfg: &Config) -> Option<PathBuf> {
     cfg.sops
