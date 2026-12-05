@@ -102,6 +102,23 @@ reveal_requires_confirm = true
         App::boot(Some(self.cfg()))
     }
 
+    /// 换一个会返回非零退出码的审计命令（模拟"密文有、没声明"的孤儿）
+    fn app_with_failing_audit(&self) -> App {
+        let script = self.dir.join("audit.sh");
+        std::fs::write(
+            &script,
+            "echo '== ① 孤儿（密文有、没声明）=='; echo '   ✗ alpha_key'; echo '结论：✗ 有问题'; exit 1\n",
+        )
+        .unwrap();
+        let cfg = std::fs::read_to_string(self.cfg()).unwrap();
+        let cfg = cfg.replace(
+            "command = \"true\"\ntimeout = 10\n\n[history]",
+            "command = \"sh audit.sh\"\ntimeout = 10\n\n[history]",
+        );
+        std::fs::write(self.cfg(), cfg).unwrap();
+        App::boot(Some(self.cfg()))
+    }
+
     fn materialize(&self, key: &str, value: &str) {
         std::fs::write(self.dir.join("run").join(key), value).unwrap();
     }
@@ -359,6 +376,41 @@ fn screen_modes_and_log_toggle_change_layout() {
     app.dispatch(Action::ScreenMode(true));
     let screen = render(&mut app, 120, 34);
     assert!(has(&screen, "[full]"));
+}
+
+#[test]
+fn audit_exit_code_1_is_findings_not_failure() {
+    // 用户的真实场景：加了新键但还没在 sops.secrets 里声明 → audit 脚本退出 1。
+    // 这时应该显示"有发现"，而不是"audit 失败"。
+    let fx = Fixture::new("audit-exit1");
+    let mut app = fx.app_with_failing_audit();
+    for _ in 0..100 {
+        app.poll_background();
+        if !app.audit.items.is_empty() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(
+        !app.audit.items.is_empty(),
+        "退出码 1 的输出应该被解析；status={:?} raw={:?}",
+        app.status,
+        app.audit.raw
+    );
+    assert!(!app.audit.ok);
+    assert_eq!(app.audit.exit, Some(1));
+    assert!(
+        !app.status.contains("失败"),
+        "不该说「失败」：{}",
+        app.status
+    );
+    assert!(
+        app.status.contains("未声明") || app.status.contains("问题"),
+        "状态栏应说清是什么问题：{}",
+        app.status
+    );
+    let screen = render(&mut app, 120, 34);
+    assert!(has(&screen, "未声明"), "列表里应有 ! 标记：\n{screen}");
 }
 
 #[test]

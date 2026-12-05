@@ -11,6 +11,8 @@ pub struct AuditReport {
     pub declared: BTreeMap<String, bool>,
     pub raw: String,
     pub ok: bool,
+    /// 命令退出码（0 = 没问题；1 = 有发现；2 = 环境/求值错误）
+    pub exit: Option<i32>,
     pub ran_at: Option<String>,
 }
 
@@ -116,6 +118,7 @@ pub fn parse(text: &str) -> AuditReport {
         declared,
         raw: text.to_string(),
         ok,
+        exit: None,
         ran_at: Some(crate::util::local_hms()),
     }
 }

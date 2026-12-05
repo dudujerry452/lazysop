@@ -655,10 +655,7 @@ fn draw_help(f: &mut Frame, app: &App, area: Rect, scroll: usize) {
             app.ctx().title().to_string(),
             Style::default().fg(Theme::ACCENT),
         ),
-        Span::styled(
-            "   j/k 滚动 · Esc 关闭 · 键位表与提示条同源 (keymap.rs)",
-            Theme::hint(),
-        ),
+        Span::styled("   j/k 滚动 · Esc 关闭", Theme::hint()),
     ]));
     lines.push(Line::from(""));
     for (ctx, rows) in keymap::help_rows() {
@@ -713,20 +710,12 @@ fn draw_help(f: &mut Frame, app: &App, area: Rect, scroll: usize) {
         ),
         Style::default().fg(Theme::TEXT),
     )));
-    lines.push(Line::from(Span::styled(
-        format!(
-            "  打码表：{} 个敏感串（命令日志里的值/词一律 ***）",
-            app.masker.len()
-        ),
-        Style::default().fg(Theme::TEXT),
-    )));
-    lines.push(Line::from(Span::styled(
-        format!(
-            "  行 {scroll}/{}　（帮助由键位表自动生成，不手写第二份）",
-            lines.len().saturating_sub(1)
-        ),
-        Theme::hint(),
-    )));
+    if lines.len() > rect.height as usize {
+        lines.push(Line::from(Span::styled(
+            format!("  行 {scroll}/{}", lines.len().saturating_sub(1)),
+            Theme::hint(),
+        )));
+    }
     f.render_widget(
         Paragraph::new(Text::from(lines))
             .block(popup("键位帮助 · lazysop", Theme::ACCENT))

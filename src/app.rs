@@ -435,12 +435,12 @@ impl App {
             let candidates = self.cfg.sops.identity.len();
             let ok = result.identity.is_some();
             let title = format!(
-                "身份探测 + 一次解密（{candidates} 个候选 → {}）",
+                "sops -d（{}）",
                 result
                     .identity
                     .as_ref()
-                    .map(|i| i.name.clone())
-                    .unwrap_or_else(|| "全部失败".into())
+                    .map(|i| format!("身份 {}", i.name))
+                    .unwrap_or_else(|| format!("{candidates} 个身份都不可用"))
             );
             self.log_simple(&title, argv, ok, dur, &last_err);
             self.probes = result.probes;
@@ -566,23 +566,28 @@ impl App {
         std::thread::spawn(move || {
             let out = Cmd::shell(&cmd).cwd(&wd).timeout(timeout).run();
             match out {
-                Ok(o) if o.ok() => {
-                    let report = audit::parse(&o.stdout);
-                    let _ = tx.send(Bg::Audit {
-                        report,
-                        dur: o.dur,
-                        stderr: masker.mask(&o.stderr_tail(5).join(" / ")),
-                    });
-                }
                 Ok(o) => {
-                    let msg = masker.mask(&o.stderr_tail(5).join(" / "));
-                    let _ = tx.send(Bg::AuditFailed(format!(
-                        "audit 失败：{} {msg}",
-                        o.summary()
-                    )));
+                    // 审计脚本的约定：0 = 一致，1 = 有发现，2 = 环境/求值错误。
+                    // 有发现时照样解析输出——"新加的键还没声明"就是退出码 1。
+                    let mut report = audit::parse(&o.stdout);
+                    let findings = !report.items.is_empty() && !report.ok;
+                    if o.ok() || (o.code == Some(1) && findings) {
+                        report.exit = o.code;
+                        let _ = tx.send(Bg::Audit {
+                            report,
+                            dur: o.dur,
+                            stderr: masker.mask(&o.stderr_tail(5).join(" / ")),
+                        });
+                    } else {
+                        let msg = masker.mask(&o.stderr_tail(5).join(" / "));
+                        let _ = tx.send(Bg::AuditFailed(format!(
+                            "审计命令出错（{}）{msg}",
+                            o.summary()
+                        )));
+                    }
                 }
                 Err(e) => {
-                    let _ = tx.send(Bg::AuditFailed(format!("audit 起不来：{e}")));
+                    let _ = tx.send(Bg::AuditFailed(format!("审计命令起不来：{e}")));
                 }
             }
         });
@@ -621,7 +626,10 @@ impl App {
                         "-c".to_string(),
                         self.cfg.audit.command.clone(),
                     ];
-                    self.log_simple("audit（不透明命令）", argv, true, dur, &stderr);
+                    let ok = report.ok;
+                    let undeclared = report.declared.values().filter(|v| !**v).count();
+                    let failures = report.failures();
+                    self.log_simple("audit", argv, ok, dur, &stderr);
                     self.audit = report;
                     // audit 里带了"声明状态"，重算 `!` 标记
                     self.recompute_states();
@@ -633,6 +641,14 @@ impl App {
                             .saturating_sub(1),
                     );
                     self.status = self.status_line();
+                    if !ok {
+                        let detail = if undeclared > 0 {
+                            format!("{undeclared} 个键还没在 sops.secrets 里声明")
+                        } else {
+                            format!("{failures} 处不一致")
+                        };
+                        self.status_err(format!("审计发现问题：{detail}（面板 4 看详情）"));
+                    }
                 }
                 Bg::AuditFailed(e) => {
                     self.audit = AuditReport::default();
@@ -644,7 +660,7 @@ impl App {
                         "-c".to_string(),
                         self.cfg.history.command.clone(),
                     ];
-                    self.log_simple("history（git log）", argv, true, dur, "");
+                    self.log_simple("history", argv, true, dur, "");
                     self.history = commits;
                     let i = Panel::History.index();
                     self.sel[i] = self.sel[i].min(self.history.len().saturating_sub(1));
@@ -1162,7 +1178,7 @@ impl App {
             Action::AddRecipient => {
                 self.mode = Mode::Input {
                     prompt: "新增收件人（age1… 或 ssh 公钥）".into(),
-                    help: "只是生成片段：不写 .sops.yaml（FR-33）".into(),
+                    help: "只生成片段，不会改 .sops.yaml".into(),
                     value: String::new(),
                     echo: true,
                     kind: InputKind::Recipient,
@@ -1450,7 +1466,7 @@ impl App {
                     self.confirm(
                         "显示明文？",
                         vec![
-                            "值只显示在内存里，不会落盘（C4）".to_string(),
+                            "值只显示在内存里，不会落盘".to_string(),
                             "屏幕上的明文会被终端回滚缓冲记住；退出时我们清屏，但不保证清掉所有终端的历史".into(),
                         ],
                         ConfirmAction::Reveal(key),
@@ -1482,8 +1498,7 @@ impl App {
                 &format!("编辑 {name} 的明文？"),
                 vec![
                     "会先显示当前值".into(),
-                    "保存走 `sops set --value-stdin`：值只走 stdin（F3/F7），只重写这一个键（F2）"
-                        .into(),
+                    "只重写这一个键；值不经过命令行参数".into(),
                 ],
                 ConfirmAction::EditValue(name),
             );
@@ -1525,7 +1540,7 @@ impl App {
         if names.is_empty() {
             return;
         }
-        let mut detail = vec!["`sops unset` 会立刻落盘（sops 没有事务，FR-14)".to_string()];
+        let mut detail = vec!["删除会立刻写进文件，没有撤销（可用 git 恢复）".to_string()];
         let declared: Vec<&String> = names
             .iter()
             .filter(|n| {
@@ -1708,7 +1723,7 @@ impl App {
         if ok && (s.stale + s.missing) > 0 {
             body.push(String::new());
             body.push(format!(
-                "注意：激活后仍有 {} 个键是 STALE/MISSING。常见原因：激活解的是 /nix/store 里的密文副本（F13）——如果这次没有重新 build+switch，副本还是旧的。",
+                "注意：激活后仍有 {} 个键是「未激活 / 过期」。常见原因：激活解的是构建产物里的密文副本——如果这次没有重新 build + switch，副本还是旧的。",
                 s.stale + s.missing
             ));
         }
@@ -1788,7 +1803,7 @@ impl App {
                         "键名不合法",
                         vec![
                             format!("`{name}` 不符合 ^[a-z0-9_]+$"),
-                            "（sops 的顶层键习惯是 snake_case；这也是 FR-11 的验收标准）".into(),
+                            "（顶层键习惯用 snake_case）".into(),
                         ],
                         true,
                     );
@@ -1884,7 +1899,7 @@ impl App {
             InputKind::Recipient => {
                 let pk = value.trim().to_string();
                 let snippet = format!(
-                    "# 加到 ~/nixos/.sops.yaml 的 keys: 下（TUI 不改这个文件，FR-33）\n  - &new_recipient {pk}\n\n# 然后跑（会按 creation_rules 重算文件头）：\n  sops updatekeys secrets/secrets.yaml"
+                    "# 加到 .sops.yaml 的 keys: 下（本工具不改这个文件）\n  - &new_recipient {pk}\n\n# 然后重算文件头：\n  sops updatekeys secrets/secrets.yaml"
                 );
                 self.main = MainView {
                     lines: text_lines(&snippet),
@@ -2003,9 +2018,9 @@ impl App {
         v.push(kv(
             "声明      ",
             match k.declared {
-                Some(true) => "✓ audit 说已声明".to_string(),
-                Some(false) => "! audit 说未声明（孤儿：密文有、没人用）".to_string(),
-                None => "? audit 没跑或没给结论（按 4 面板 r 重跑）".to_string(),
+                Some(true) => "✓ 已声明".to_string(),
+                Some(false) => "! 未声明（密文里有，sops.secrets 里没有）".to_string(),
+                None => "? 未知（还没跑审计；在「审计」面板按 r）".to_string(),
             },
         ));
         v.push(kv(
@@ -2163,7 +2178,7 @@ impl App {
     ) -> Vec<Line<'static>> {
         let mut v = vec![heading(format!("commit {sha}")), self.rule()];
         v.push(Line::from(Span::styled(
-            "只提取键名，绝不显示值（FR-31）",
+            "只显示键名变动",
             Style::default().fg(Color::DarkGray),
         )));
         v.push(Line::from(""));
@@ -2209,12 +2224,20 @@ impl App {
         v.push(kv(
             "概览      ",
             format!(
-                "{} 条 · {} 失败 · 跑于 {}",
+                "{} 条 · {} 处问题 · 跑于 {}",
                 self.audit.items.len(),
                 self.audit.failures(),
                 self.audit.ran_at.clone().unwrap_or_else(|| "?".into())
             ),
         ));
+        if let Some(code) = self.audit.exit
+            && code != 0
+        {
+            v.push(kv(
+                "退出码    ",
+                format!("{code}（审计脚本用非零表示「有发现」，不是跑失败）"),
+            ));
+        }
         v.push(kv(
             "结论      ",
             if self.audit.ok {
@@ -2267,7 +2290,7 @@ impl App {
         let st = &self.recovery;
         v.push(Line::from(Span::styled(
             format!(
-                "恢复向导：24 词 → age 身份（BIP39 校验和 + bech32；{} 词词表已编译进二进制）",
+                "恢复向导：24 词 → age 身份（BIP39 校验和 + bech32；{} 词词表）",
                 bip39::wordlist_len()
             ),
             Style::default()
@@ -2491,7 +2514,7 @@ impl App {
             .and_then(|r| r.alias.clone())
             .unwrap_or_else(|| "（无别名）".into());
         let text = format!(
-            "移除收件人 {alias}\n{pubkey}\n\n这一步 TUI 不会动 .sops.yaml（FR-33：它带注释和锚点，程序化改写风险高）。\n\n手工两步：\n  1. 从 .sops.yaml 的 keys: 与 creation_rules 里删掉这一行\n  2. 跑：sops updatekeys secrets/secrets.yaml\n\n想现在就跑第 2 步（前提是你已经改完 .sops.yaml），按 D → updatekeys。"
+            "移除收件人 {alias}\n{pubkey}\n\n本工具不会改 .sops.yaml（它带注释和锚点，改错了很难看出来）。\n\n手工两步：\n  1. 从 .sops.yaml 的 keys: 与 creation_rules 里删掉这一行\n  2. 跑：sops updatekeys secrets/secrets.yaml\n\n想现在就跑第 2 步（前提是你已经改完 .sops.yaml），按 D → updatekeys。"
         );
         self.main = MainView {
             lines: text_lines(&text),
@@ -2507,7 +2530,7 @@ impl App {
     fn mnemonic_input(&self) -> Mode {
         Mode::Input {
             prompt: "24 词".into(),
-            help: "不回显：敲字时显示 *；不进日志、不落盘（C4）".into(),
+            help: "不回显：敲字时显示 *；不进日志、不落盘".into(),
             value: String::new(),
             echo: false,
             kind: InputKind::Mnemonic,
