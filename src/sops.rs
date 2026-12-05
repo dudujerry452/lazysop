@@ -3,10 +3,12 @@
 //! 依据：
 //! - 解密一次拿全部值（F18）
 //! - 编辑走 `set --value-stdin`（F2/F3），值只走 stdin（F7）
-//! - 子进程 cwd 固定为 `sops.workdir`。实测（3.12/3.13）：改一个已有密文文件的键
-//!   并不需要 `.sops.yaml` 在 cwd 旁边；但 git / 审计 / 历史命令**必须**在仓库根下跑，
-//!   所以 workdir 仍然是仓库根（需求书 F4 说"cwd 不对会报 no matching creation rules"，
-//!   对 `set` 不成立；对新建/重新加密才成立）。
+//! - 子进程 cwd 固定为 `sops.workdir`。实测（3.12/3.13）：
+//!   * `set` / `rotate` 与 cwd 无关（只用文件里已有的收件人和 data key）；
+//!   * `updatekeys` **只**在 cwd 里找 `.sops.yaml`（cwd 不对 → `config file not found`）；
+//!   * git / 审计 / 历史 / activate 这些命令必须站在仓库根。
+//!   所以 workdir 必须是仓库根（需求书 F4 说"cwd 不对就会报 creation rules"，
+//!   这只对 updatekeys 成立）。
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;

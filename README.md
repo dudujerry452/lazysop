@@ -74,10 +74,13 @@ M1–M6 已实现（不是骨架，能对真实 secrets 文件跑）：
    `lastmodified` 和 `mac` 也会变。收件人数量确实不变（这条 F2 是对的）。
 3. **sops 3.12 重写文件头时把 `- enc:` 放在 `- recipient:` 前面**：解析器两种顺序都认，
    否则 `sops set` 之后 stanza 数会变 0。
-4. **F4 不成立**：实测 sops 3.12 / 3.13 都能直接 `set` 一个已有密文文件，**不需要**
-   `.sops.yaml` 在 cwd 旁边（creation rules 只在新建/重新加密时用得上）。
-   `workdir` 真正的作用是给 **git / 审计 / 历史 / activate** 这些子进程一个仓库根的 cwd
-   （审计脚本自己要 `git rev-parse --show-toplevel` 和 `nix eval .#…`）。
+4. **F4 只对 `updatekeys` 成立**：实测 sops 3.12 / 3.13 的 `set` 和 `rotate` 都**不需要**
+   `.sops.yaml` 在 cwd 旁边（只用文件里已有的收件人 / data key）；而 `sops updatekeys`
+   只在 **cwd** 里找 `.sops.yaml`（cwd 不对就 `config file not found`，退出码 1，
+   哪怕文件路径是绝对的、文件所在目录里也有 `.sops.yaml`）。
+   `workdir` 因此仍然必须是仓库根：`updatekeys`、`git`（status/diff/log/show）、
+   `audit.command`（脚本自己跑 `git rev-parse` 和 `nix eval .#…`）、`history.command`、
+   `activate.command`、`:` shell 都以它为 cwd。
 
 ### 审计的退出码语义
 
