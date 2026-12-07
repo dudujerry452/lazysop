@@ -18,9 +18,19 @@ pub struct Config {
     pub audit: Audit,
     pub recovery: Recovery,
     pub ui: Ui,
+    /// `sk --export` 用：环境变量名 → 密文里的键名（需求书 §6 的延伸）
+    pub shell: Shell,
     /// 对齐 lazygit 的 customCommands（FR-51）
     #[serde(default)]
     pub custom_commands: Vec<CustomCommand>,
+}
+
+/// shell 侧的映射：`sk --export` 会按这里的表一次性解出所有变量。
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(default)]
+pub struct Shell {
+    /// 环境变量名 → 密文里的键名
+    pub exports: BTreeMap<String, String>,
 }
 
 /// 自定义命令：按一个键就跑（和 lazygit 的 customCommands 同一个想法）
@@ -219,19 +229,14 @@ pub fn load(explicit: Option<PathBuf>) -> Loaded {
         let t = std::fs::read_to_string(&p).ok();
         (Source::Env(p), t)
     } else {
-        let p = default_path();
-        let t = std::fs::read_to_string(&p).ok();
-        if t.is_some() {
-            (Source::Default(p), t)
+        // 先看独立 secrets 仓库的 manifest（新约定），最后才回退到 XDG（旧位置）
+        let m = manifest_path();
+        if let Ok(t) = std::fs::read_to_string(&m) {
+            (Source::Default(m), Some(t))
         } else {
-            // XDG 没配过时回退到独立 secrets 目录的 manifest
-            let m = manifest_path();
-            let t = std::fs::read_to_string(&m).ok();
-            if t.is_some() {
-                (Source::Default(m), t)
-            } else {
-                (Source::Default(p), None)
-            }
+            let p = default_path();
+            let t = std::fs::read_to_string(&p).ok();
+            (Source::Default(p), t)
         }
     };
 

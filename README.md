@@ -54,9 +54,13 @@ sk anthropic_api_key      # 裸值到 stdout（无尾随换行，适合 $(...)�
 ```
 
 manifest 的查找顺序：`-c/--config` → `$SECRETS_MANIFEST` → `$LAZYSOP_CONFIG` →
-`$XDG_CONFIG_HOME/lazysop/config.toml` → `~/secrets/manifest.toml`。
+`~/secrets/manifest.toml` → `$XDG_CONFIG_HOME/lazysop/config.toml`（旧位置，最后）。
 推荐把密文和 manifest 放在仓库外（例如 `~/secrets/`），`~/nixos` 只认识 TUI 的包，
 不再生成配置、也不负责开机解密（需求书 C2 的延伸）。
+
+shell 启动不跑 sops：manifest 里的 `[shell.exports]` 定义“环境变量 → 密文键名”，
+`sk --export` 一次解出全部，`eval "$(sk --export)"` 即可。默认的 `~/.zshrc_ext`
+只在第一次用到 `tccli` / `rclone` / `pi` 等命令时加载。
 
 ## 三条最容易被违反的约束
 

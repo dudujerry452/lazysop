@@ -114,8 +114,11 @@ content 还能发现"有人手工改过 `/run/secrets/x`"和"激活的副本被�
 
 路径：`$XDG_CONFIG_HOME/lazysop/config.toml`（默认 `~/.config/lazysop/config.toml`），
 或密文旁边的 `manifest.toml`（推荐 `~/secrets/manifest.toml`；`sk` 也读同一份）。
-查找顺序：`-c/--config` → `$SECRETS_MANIFEST` → `$LAZYSOP_CONFIG` → XDG → `~/secrets/manifest.toml`。
-**由外部生成或手写，TUI 只读**（C2）；缺失时用内置默认值并在状态栏提示。
+查找顺序：`-c/--config` → `$SECRETS_MANIFEST` → `$LAZYSOP_CONFIG` → `~/secrets/manifest.toml`
+→ XDG（旧位置，最后）。**由外部生成或手写，TUI 只读**（C2）；缺失时用内置默认值并在状态栏提示。
+
+`[shell.exports]` 是给 `sk --export` 的映射（环境变量名 → 密文键名），一次解密输出
+export 语句；shell 启动时可以完全不动 sops，等第一次用到再加载。
 
 ```toml
 [sops]

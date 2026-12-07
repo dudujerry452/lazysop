@@ -27,6 +27,10 @@ refresh_interval_sec = 0            # 0 = 只在手动/钩子后刷新
 [recipients] # 纯展示用别名
 # example = "age1..."
 
+[shell.exports] # sk --export 的映射：环境变量名 → 密文键名
+# TENCENT_SECRET_ID = "tencent_secret_id"
+# DEEPSEEK_API_KEY  = "deepseek_api_key"
+
 [activate] # 不透明命令；TUI 只执行、拿退出码与输出（C3）
 command = "true" # 样例：不做任何事，避免误触发
 timeout = 1800
