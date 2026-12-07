@@ -118,10 +118,6 @@ fn detached(
         ShellOp::Activate(command) => {
             println!("$ {command}\r");
             let (out, tail) = proc::run_streaming_stream(&proc::Cmd::shell(command), 200)?;
-            println!("\r\n[{}] 按回车回到 lazysop…", out.summary());
-            let _ = io::stdout().flush();
-            let mut buf = String::new();
-            let _ = io::stdin().read_line(&mut buf);
             (Some(out), tail)
         }
     };

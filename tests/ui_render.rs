@@ -7,9 +7,10 @@
 
 use std::path::{Path, PathBuf};
 
-use lazysop::app::App;
+use lazysop::app::{App, Bg, Mode, ShellOp};
 use lazysop::keymap::Action;
 use lazysop::model::Panel;
+use lazysop::proc::Out;
 use lazysop::ui;
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
@@ -601,5 +602,49 @@ fn busy_spinner_is_visible_while_a_command_runs() {
     assert!(
         screen.chars().any(|c| "⠋⠙⠹⠸⠼⠴⠦⠧".contains(c)),
         "状态栏没有转圈：\n{screen}"
+    );
+}
+
+fn ok_out() -> Out {
+    Out {
+        code: Some(0),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn git_commit_success_returns_without_popup() {
+    let fx = Fixture::new("gitquiet");
+    let mut app = fx.app();
+    app.tx
+        .send(Bg::Shell {
+            title: "git commit".into(),
+            argv: vec!["git".into()],
+            out: ok_out(),
+            masked_stdout: String::new(),
+            masked_stderr: String::new(),
+        })
+        .unwrap();
+    app.poll_background();
+
+    assert!(
+        !matches!(app.mode, Mode::Message { .. }),
+        "commit 成功不应该弹窗"
+    );
+}
+
+#[test]
+fn activate_success_returns_without_popup() {
+    let fx = Fixture::new("actquiet");
+    let mut app = fx.app();
+    app.after_detached(
+        &ShellOp::Activate("true".into()),
+        Some(ok_out()),
+        Vec::new(),
+    );
+
+    assert!(
+        !matches!(app.mode, Mode::Message { .. }),
+        "激活成功不应该弹窗"
     );
 }

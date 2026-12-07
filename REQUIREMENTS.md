@@ -324,7 +324,7 @@ reveal_requires_confirm = true        # 显示明文前二次确认
 
 ### M4 · 激活
 
-- **FR-20** `a` → 确认 → 在**暂停 TUI（退出 alt-screen）**的模式下流式执行 `activate.command`，输出可见；结束后回到 TUI 并重新判定状态。
+- **FR-20** `a` → 确认 → 在**暂停 TUI（退出 alt-screen）**的模式下流式执行 `activate.command`，输出可见；结束后直接回到 TUI 并重新判定状态（成功不弹“激活完成”）。
   验收：`sudo -n` 可用时全程无交互；不可用时显示"命令需要交互，请手动执行"并给出命令文本（F14）。
 - **FR-21** 激活后校验：逐键比较，若仍有 `STALE/MISSING` → 醒目警告 + 提示可能原因（F13：忘了激活 / 命令是回滚）。
 - **FR-22** 激活失败（退出码 ≠ 0）→ 保留完整输出到最后 200 行 + 一键复制整段日志。
@@ -345,7 +345,7 @@ reveal_requires_confirm = true        # 显示明文前二次确认
 - **FR-50** 键位/主题配置热重载。
 - **FR-51** 自定义命令（对齐 lazygit 的 `customCommands`）。
 - **FR-52** 每次刷新后计算"漂移摘要"（比如列表里出现新键但 audit 报未声明 → 状态区显示 `!1`）。
-- **FR-53** `c` 把工作区全部改动 `git add -A` 后提交（自动消息，不维护暂存区）；`p` 推当前分支，没有 upstream 时 `git push -u origin HEAD`。
+- **FR-53** `c` 把工作区全部改动 `git add -A` 后提交（自动消息，不维护暂存区）；`p` 推当前分支，没有 upstream 时 `git push -u origin HEAD`。两者成功都不弹窗，只更新状态栏；失败也只写状态栏，完整输出留在命令日志。
 
 ---
 

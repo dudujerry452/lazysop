@@ -167,11 +167,13 @@ TUI 里按 `?`。键位表只有一份（`src/keymap.rs`），帮助弹窗和提
 
 Git：`c` 把工作区全部改动 `git add -A` 后提交（自动消息，不维护暂存区）；
 `p` 推当前分支（`git push`）。命令跑的时候状态栏左侧会转圈，`p` 慢的时候能看出按到了。
+两者成功都不弹窗，只更新状态栏；失败也只写状态栏，完整输出在命令日志（`@`）里。
+激活命令结束时直接回到界面，不再等“按回车”。
 
 ## 测试
 
 ```bash
-cargo test                     # 102 个：70 单测 + 3 sk + 7 端到端 + 22 渲染（缺 sops 时自动跳过）
+cargo test                     # 104 个：70 单测 + 3 sk + 7 端到端 + 24 渲染（缺 sops 时自动跳过）
 cargo test --test ui_render    # 只跑渲染层（TestBackend，不需要终端/密钥）
 just e2e                       # 真的调 sops：在 /dev/shm 建临时仓库跑 set/unset/rotate/三态
 ```

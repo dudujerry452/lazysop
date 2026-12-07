@@ -673,6 +673,26 @@ impl App {
                         masked_stdout.clone(),
                         masked_stderr.clone(),
                     );
+                    // c/p 是日常操作：成功不弹窗，失败也只放到状态栏，
+                    // 完整输出仍在命令日志里（`@` 看）。
+                    if title == "git commit" || title == "git push" {
+                        if title == "git commit" && out.ok() {
+                            self.refresh_git();
+                        }
+                        if out.ok() {
+                            self.status_ok(if title == "git commit" {
+                                "已提交全部改动"
+                            } else {
+                                "已推送"
+                            });
+                        } else {
+                            self.status_err(format!(
+                                "{title} 失败（{}），@ 看命令日志",
+                                out.summary()
+                            ));
+                        }
+                        continue;
+                    }
                     let body: Vec<String> = std::iter::once(format!(
                         "$ {}  →  {} · {}",
                         self.masker.mask(&argv.join(" ")),
@@ -682,9 +702,6 @@ impl App {
                     .chain(out.stderr_tail(8))
                     .chain(masked_stdout.lines().take(40).map(|s| s.to_string()))
                     .collect();
-                    if title == "git commit" && out.ok() {
-                        self.refresh_git();
-                    }
                     self.mode = Mode::Message {
                         title: format!(": {title}"),
                         body,
@@ -1689,6 +1706,19 @@ impl App {
     fn after_activate(&mut self, out: Out, tail: Vec<String>) {
         let ok = out.code == Some(0);
         self.last_activate = Some((util::local_hms(), ok));
+        self.reload_all(false);
+        let s = self.summary();
+        if ok {
+            let left = s.stale + s.missing;
+            if left > 0 {
+                self.status_warn(format!(
+                    "已激活，但仍有 {left} 个键未激活/过期（@ 看命令日志）"
+                ));
+            } else {
+                self.status_ok("已激活");
+            }
+            return;
+        }
         let mut body = vec![format!(
             "$ {}  →  {} · {}",
             self.cfg.activate.command,
@@ -1696,21 +1726,7 @@ impl App {
             util::human_dur(out.dur)
         )];
         body.extend(tail.iter().take(120).cloned());
-        self.reload_all(false);
-        let s = self.summary();
-        if ok {
-            self.status_ok("激活完成，状态已重算");
-        } else {
-            self.status_err("激活失败（退出码非 0）");
-        }
-        if ok && (s.stale + s.missing) > 0 {
-            body.push(String::new());
-            body.push(format!(
-                "注意：激活后仍有 {} 个键是「未激活 / 过期」。常见原因：激活解的是构建产物里的密文副本——如果这次没有重新 build + switch，副本还是旧的。",
-                s.stale + s.missing
-            ));
-        }
-        self.message(if ok { "激活完成" } else { "激活失败" }, body, !ok);
+        self.message("激活失败", body, true);
     }
 
     fn log_simple(
