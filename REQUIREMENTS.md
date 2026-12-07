@@ -42,7 +42,8 @@
 **C1 — 零仓库耦合。** TUI 的输入只有一个 sops 文件路径 + 一份配置；输出只有对文件的修改、对子进程的调用、对剪贴板的写入。
 判据：如果删掉 `~/nixos` 这个目录，`lazysop` 仍能对任意 sops YAML 完成列表/查看/编辑/复制/恢复（激活与审计钩子会失败，但那只是"命令不存在"的普通错误）。
 
-**C2 — 依赖方向反转。** 由外部（Nix 侧）生成 `~/.config/lazysop/config.toml`，TUI 只读不写。
+**C2 — 依赖方向反转。** 由外部（独立 secrets 仓库 / 手写）生成 `manifest.toml`，TUI 只读不写；
+Nix 侧只负责装包，不再生成或持有配置。
 Nix 认识 TUI，TUI 不认识 Nix。
 
 **C3 — 四个不透明接口。** TUI 与外界只有四个接触面，全部由配置定义：
@@ -111,8 +112,10 @@ content 还能发现"有人手工改过 `/run/secrets/x`"和"激活的副本被�
 
 ## 6. 配置文件
 
-路径：`$XDG_CONFIG_HOME/lazysop/config.toml`（默认 `~/.config/lazysop/config.toml`）。
-**由外部生成，TUI 只读**（C2）；缺失时用内置默认值并在状态栏提示。
+路径：`$XDG_CONFIG_HOME/lazysop/config.toml`（默认 `~/.config/lazysop/config.toml`），
+或密文旁边的 `manifest.toml`（推荐 `~/secrets/manifest.toml`；`sk` 也读同一份）。
+查找顺序：`-c/--config` → `$SECRETS_MANIFEST` → `$LAZYSOP_CONFIG` → XDG → `~/secrets/manifest.toml`。
+**由外部生成或手写，TUI 只读**（C2）；缺失时用内置默认值并在状态栏提示。
 
 ```toml
 [sops]

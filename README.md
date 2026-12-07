@@ -33,11 +33,12 @@ nix fmt                     # nixfmt / rustfmt / taplo
   `formatter`（treefmt-nix）、`overlays.default`；`default.nix` / `shell.nix` 是 flake-compat 兼容层，
   给没有 flakes 的旧 Nix 用。
 - 打包逻辑独立成 `package.nix`，可被任何 flake `callPackage`（需求书 §10）；
-  本项目**不**把自己的打包写进 `~/nixos`，`~/nixos` 只按 C2 生成 `~/.config/lazysop/config.toml`。
+  本项目**不**把自己的打包写进 `~/nixos`；`~/nixos` 只负责装包，配置文件在独立的
+  `~/secrets/manifest.toml`（见下面「命令行取一个值」）。
 - `.githooks/pre-commit` 在提交前用 treefmt 校验被修改的 `.rs/.nix/.toml`；
   启用一次即可（`just hooks`，只写本地 `core.hooksPath`）。
 - 依赖锁在 `flake.lock` + `Cargo.lock`；升级分别是 `just update` 与 `just update-cargo`。
-- 配置样例见 `config/example.toml`（需求书 §6）；真实配置由外部生成，TUI 只读。
+- 配置样例见 `config/example.toml`（需求书 §6）；真实配置由外部（独立 secrets 仓库或手写）生成，TUI 只读。
 
 外部命令（`sops`、`ssh-to-age`、`wl-copy`、`git`）在启动时探测、缺失即降级（需求书 §10），
 所以打包时**不**用 `wrapProgram` 固定 PATH —— 开发 shell 里的版本只为方便手测。
@@ -59,8 +60,8 @@ manifest 的查找顺序：`-c/--config` → `$SECRETS_MANIFEST` → `$LAZYSOP_C
 
 ## 三条最容易被违反的约束
 
-1. **零仓库耦合**：TUI 只认「一个 sops 文件 + 一份配置」，不认识 `~/nixos` / flake / NixOS。
-   依赖方向是反的——由 Nix 侧生成 `~/.config/lazysop/config.toml`。
+1. **零仓库耦合**：TUI 只认「一个 sops 文件 + 一份 manifest」，不认识 `~/nixos` / flake / NixOS。
+   依赖方向是反的——Nix 只负责装包，manifest 由独立的 `~/secrets` 维护。
 2. **明文永不落盘**：只在内存与 `/dev/shm`；值/词永不进 argv；命令日志强制打码。
 3. **重活全交子进程**：`sops` / `age` / `ssh-to-age` 干所有密码学，本项目不重新实现。
 
