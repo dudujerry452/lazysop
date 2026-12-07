@@ -18,6 +18,7 @@ pub mod gitx;
 pub mod ident;
 pub mod keymap;
 pub mod mask;
+pub mod materialize;
 pub mod model;
 pub mod proc;
 pub mod shm;

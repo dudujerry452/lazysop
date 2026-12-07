@@ -142,6 +142,23 @@ pub fn first_identity(
     Err(last)
 }
 
+/// 按名字取一个候选（不验证能不能解密；调用方随后试解）。
+/// `sk-refresh` 用它强制走 `[materialize] identity = "host"`。
+pub fn identity_by_name(cfg: &Config, name: &str) -> Result<Identity, String> {
+    let cand = cfg
+        .sops
+        .identity
+        .iter()
+        .find(|c| c.name == name)
+        .ok_or_else(|| format!("manifest 里没有名为 `{name}` 的 [[sops.identity]]"))?;
+    let (secret, origin) = materialize(cand)?;
+    Ok(Identity {
+        name: name.to_string(),
+        secret,
+        origin,
+    })
+}
+
 /// 拿到候选的 age 身份串（内存里，不落盘）
 fn materialize(cand: &IdentityCfg) -> Result<(String, String), String> {
     if !cand.command.trim().is_empty() {

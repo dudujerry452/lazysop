@@ -20,6 +20,11 @@ path = "src/main.rs"
 name = "sk"
 path = "src/bin/sk.rs"
 
+# 把 secret 物化到 tmpfs（systemd unit / 手动；src/bin/sk-refresh.rs）
+[[bin]]
+name = "sk-refresh"
+path = "src/bin/sk-refresh.rs"
+
 [dependencies]
 anyhow = "1"
 crossterm = "0.29"

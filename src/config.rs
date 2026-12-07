@@ -20,9 +20,52 @@ pub struct Config {
     pub ui: Ui,
     /// `sk --export` 用：环境变量名 → 密文里的键名（需求书 §6 的延伸）
     pub shell: Shell,
+    /// `sk-refresh` 用：把解密后的值物化到 tmpfs（系统级）
+    pub materialize: Materialize,
     /// 对齐 lazygit 的 customCommands（FR-51）
     #[serde(default)]
     pub custom_commands: Vec<CustomCommand>,
+}
+
+/// 物化策略：`sk-refresh` 按这一段写 `/run/secrets`。
+/// Nix 不解析它，只把 manifest 路径交给 systemd unit。
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct Materialize {
+    /// 总开关；不写就 false（防误触发）
+    pub enable: bool,
+    /// 路径模板，必须含 `{key}`；系统级建议 `/run/secrets/{key}`
+    pub target: String,
+    /// 物化全部键（`allow` 非空时以 `allow` 为准）
+    pub all: bool,
+    /// 只物化这些键
+    pub allow: Vec<String>,
+    /// 用哪个 `[[sops.identity]]`；空 = 按顺序找第一个能解密的
+    pub identity: String,
+    /// 属主用户名；空 = 保持当前用户（systemd unit 下就是 root）
+    pub owner: String,
+    /// 文件权限，八进制字符串，如 `0400`
+    pub mode: String,
+    /// 目录权限（仅在目录由本工具创建时设置）
+    pub dir_mode: String,
+    /// 删除上次写过、这次不再物化的键
+    pub cleanup: bool,
+}
+
+impl Default for Materialize {
+    fn default() -> Self {
+        Materialize {
+            enable: false,
+            target: "/run/secrets/{key}".into(),
+            all: true,
+            allow: Vec::new(),
+            identity: String::new(),
+            owner: String::new(),
+            mode: "0400".into(),
+            dir_mode: "0755".into(),
+            cleanup: true,
+        }
+    }
 }
 
 /// shell 侧的映射：`sk --export` 会按这里的表一次性解出所有变量。
@@ -322,7 +365,7 @@ impl Config {
     }
 
     pub fn materialized_path(&self, key: &str) -> PathBuf {
-        PathBuf::from(self.state.materialized.replace("{key}", key))
+        expand(&self.state.materialized.replace("{key}", key))
     }
 
     /// 该键的 sops 文件相对 workdir 的路径（给 git 用）
@@ -369,18 +412,72 @@ pub fn identity_file_raw(cfg: &Config) -> Option<String> {
 
 /// `~` 展开（配置里的路径惯例）
 pub fn expand(p: &str) -> PathBuf {
-    let p = p.trim();
-    if let Some(rest) = p.strip_prefix("~/")
+    let mut s = p.trim().to_string();
+    if let Some(rest) = s.strip_prefix("~/")
         && let Some(home) = std::env::var_os("HOME")
     {
-        return PathBuf::from(home).join(rest);
-    }
-    if p == "~"
+        s = PathBuf::from(home).join(rest).to_string_lossy().to_string();
+    } else if s == "~"
         && let Some(home) = std::env::var_os("HOME")
     {
-        return PathBuf::from(home);
+        s = home.to_string_lossy().to_string();
     }
-    PathBuf::from(p)
+    PathBuf::from(expand_env(&s))
+}
+
+/// `$VAR` / `${VAR}` 展开；未设置的变量按 shell 习惯变成空串。
+fn expand_env(s: &str) -> String {
+    let chars: Vec<char> = s.chars().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] != '$' {
+            out.push(chars[i]);
+            i += 1;
+            continue;
+        }
+        if i + 1 >= chars.len() {
+            out.push('$');
+            break;
+        }
+        if chars[i + 1] == '{' {
+            if let Some(end) = chars[i + 2..].iter().position(|&c| c == '}') {
+                let name: String = chars[i + 2..i + 2 + end].iter().collect();
+                if valid_env_name(&name)
+                    && let Some(v) = std::env::var_os(&name)
+                {
+                    out.push_str(&v.to_string_lossy());
+                }
+                i = i + 2 + end + 1;
+                continue;
+            }
+        } else {
+            let start = i + 1;
+            let mut end = start;
+            while end < chars.len() && (chars[end].is_ascii_alphanumeric() || chars[end] == '_') {
+                end += 1;
+            }
+            if end > start {
+                let name: String = chars[start..end].iter().collect();
+                if valid_env_name(&name)
+                    && let Some(v) = std::env::var_os(&name)
+                {
+                    out.push_str(&v.to_string_lossy());
+                }
+                i = end;
+                continue;
+            }
+        }
+        out.push('$');
+        i += 1;
+    }
+    out
+}
+
+fn valid_env_name(s: &str) -> bool {
+    let mut cs = s.chars();
+    matches!(cs.next(), Some(c) if c.is_ascii_alphabetic() || c == '_')
+        && cs.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 #[cfg(test)]
@@ -392,6 +489,14 @@ mod tests {
         let home = std::env::var("HOME").unwrap();
         assert_eq!(expand("~/x"), PathBuf::from(home).join("x"));
         assert_eq!(expand("/abs/x"), PathBuf::from("/abs/x"));
+    }
+
+    #[test]
+    fn env_expands() {
+        let home = std::env::var("HOME").unwrap();
+        assert_eq!(expand("$HOME/x"), PathBuf::from(home.clone()).join("x"));
+        assert_eq!(expand("${HOME}/x"), PathBuf::from(home.clone()).join("x"));
+        assert_eq!(expand("$LAZYSOP_SHOULD_NOT_EXIST/x"), PathBuf::from("/x"));
     }
 
     #[test]
