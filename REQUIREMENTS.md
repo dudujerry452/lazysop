@@ -117,8 +117,11 @@ content 还能发现"有人手工改过 `/run/secrets/x`"和"激活的副本被�
 查找顺序：`-c/--config` → `$SECRETS_MANIFEST` → `$LAZYSOP_CONFIG` → `~/secrets/manifest.toml`
 → XDG（旧位置，最后）。**由外部生成或手写，TUI 只读**（C2）；缺失时用内置默认值并在状态栏提示。
 
-`[shell.exports]` 是给 `sk --export` 的映射（环境变量名 → 密文键名），一次解密输出
-export 语句；shell 启动时可以完全不动 sops，等第一次用到再加载。
+`[shell.exports]` 是给 `sk --export` 的可选映射（环境变量名 → 密文键名），一次解密输出
+export 语句；有系统级物化时 shell 直接 `cat /run/secrets/<key>` 更快。
+
+`[materialize]` 是给 `sk-refresh` 的物化策略（`target` / `allow` / `identity` / `owner` / `mode`）。
+Nix 只负责挂 systemd unit 并把 manifest 路径写进 wrapper，不解析这一段。
 
 ```toml
 [sops]

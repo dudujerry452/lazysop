@@ -31,6 +31,16 @@ refresh_interval_sec = 0            # 0 = 只在手动/钩子后刷新
 # TENCENT_SECRET_ID = "tencent_secret_id"
 # DEEPSEEK_API_KEY  = "deepseek_api_key"
 
+[materialize] # sk-refresh 用：把值物化到 tmpfs（系统级 /run/secrets）
+enable = false                # 样例默认关，避免误触发
+target = "/run/secrets/{key}"
+all = true                    # 或 false + allow = ["key", ...]
+identity = ""                 # 空 = 按顺序找；系统级建议写 host
+owner = ""                    # 空 = 当前用户；系统级可写 dudujerry
+mode = "0400"
+dir_mode = "0755"
+cleanup = true
+
 [activate] # 不透明命令；TUI 只执行、拿退出码与输出（C3）
 command = "true" # 样例：不做任何事，避免误触发
 timeout = 1800

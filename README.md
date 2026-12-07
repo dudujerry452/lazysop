@@ -62,6 +62,44 @@ shell 启动不跑 sops：manifest 里的 `[shell.exports]` 定义“环境变�
 `sk --export` 一次解出全部，`eval "$(sk --export)"` 即可。默认的 `~/.zshrc_ext`
 只在第一次用到 `tccli` / `rclone` / `pi` 等命令时加载。
 
+## 系统级物化（`sk-refresh`）
+
+`sk-refresh` 是同一个包里的第三个二进制。它读 manifest 的 `[materialize]`，用
+`sops -d` 一次解出全部值，再写 `/run/secrets/<key>`（tmpfs，临时文件 + rename、
+`0400`、可 chown、按状态文件清理旧键）。密码学仍然只交给 sops。
+
+Nix 侧只做三件事：**装包、挂 systemd unit、把 manifest 路径写进 wrapper**；
+不 import sops-nix，不解析 manifest。参考接线在 `~/nixos/common/secrets/default.nix`：
+
+```nix
+systemd.services.sk-refresh = {
+  wantedBy = [ "multi-user.target" ];
+  after = [ "local-fs.target" "sshd-keygen.service" ];
+  serviceConfig = {
+    Type = "oneshot";
+    RuntimeDirectory = "secrets";
+    ExecStart = "${sk-refresh}/bin/sk-refresh";
+  };
+};
+```
+
+manifest 示例：
+
+```toml
+[materialize]
+enable   = true
+target   = "/run/secrets/{key}"
+all      = true                # 或 false + allow = ["key", ...]
+identity = "host"              # root 用 /etc/ssh/ssh_host_ed25519_key
+owner    = "dudujerry"
+mode     = "0400"
+cleanup  = true
+```
+
+触发点：开机 `sk-refresh.service`、rebd `system.activationScripts`、手动
+`sudo sk-refresh` / `sudo sk-refresh --dry-run`。以 root 运行但没给 `--root` 会直接拒绝；
+system wrapper 已经写死 `--config <manifest> --root /run/secrets`。
+
 ## 三条最容易被违反的约束
 
 1. **零仓库耦合**：TUI 只认「一个 sops 文件 + 一份 manifest」，不认识 `~/nixos` / flake / NixOS。
