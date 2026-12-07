@@ -109,6 +109,39 @@ pub fn probe(cfg: &Config, mut verify: impl FnMut(&str) -> Result<(), String>) -
     out
 }
 
+/// 第一个能通过 `verify` 的候选：成功即停，不试后面的。
+///
+/// 给非 TUI 的一次性命令（`sk`）用。`probe` 必须试完全部候选，
+/// 因为状态区要把每个身份的 ✓/✗ 都画出来；这里只要一把能用的钥匙。
+pub fn first_identity(
+    cfg: &Config,
+    mut verify: impl FnMut(&str) -> Result<(), String>,
+) -> Result<Identity, String> {
+    let mut last = "配置里没有任何 [[sops.identity]]".to_string();
+    for cand in &cfg.sops.identity {
+        let name = if cand.name.is_empty() {
+            "unnamed".to_string()
+        } else {
+            cand.name.clone()
+        };
+        match materialize(cand) {
+            Ok((secret, origin)) => {
+                let identity = Identity {
+                    name,
+                    secret,
+                    origin,
+                };
+                match verify(identity.secret()) {
+                    Ok(()) => return Ok(identity),
+                    Err(e) => last = format!("{}：{e}", identity.name),
+                }
+            }
+            Err(e) => last = e,
+        }
+    }
+    Err(last)
+}
+
 /// 拿到候选的 age 身份串（内存里，不落盘）
 fn materialize(cand: &IdentityCfg) -> Result<(String, String), String> {
     if !cand.command.trim().is_empty() {
@@ -216,5 +249,46 @@ mod tests {
             "AGE-SECRET-KEY-1QQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQ\n";
         assert!(find_secret(text).unwrap().starts_with("AGE-SECRET-KEY-1"));
         assert!(find_secret("nothing here").is_none());
+    }
+
+    #[test]
+    fn first_identity_stops_at_first_success() {
+        let mut cfg = crate::config::Config::default();
+        cfg.sops.identity.push(IdentityCfg {
+            name: "first".into(),
+            command: "printf AGE-SECRET-KEY-1AAAA".into(),
+            file: String::new(),
+        });
+        cfg.sops.identity.push(IdentityCfg {
+            name: "second".into(),
+            command: "printf AGE-SECRET-KEY-1BBBB".into(),
+            file: String::new(),
+        });
+
+        let mut calls = 0;
+        let id = first_identity(&cfg, |secret| {
+            calls += 1;
+            if secret.ends_with("AAAA") {
+                Ok(())
+            } else {
+                Err("解不开".into())
+            }
+        })
+        .unwrap();
+        assert_eq!(id.name, "first");
+        assert_eq!(calls, 1, "第一个成功后不该再试第二个");
+    }
+
+    #[test]
+    fn first_identity_reports_last_failure() {
+        let mut cfg = crate::config::Config::default();
+        cfg.sops.identity.push(IdentityCfg {
+            name: "bad".into(),
+            command: "printf AGE-SECRET-KEY-1CCCC".into(),
+            file: String::new(),
+        });
+        let e = first_identity(&cfg, |_| Err("密码不对".into())).unwrap_err();
+        assert!(e.contains("bad"));
+        assert!(e.contains("密码不对"));
     }
 }

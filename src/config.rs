@@ -152,7 +152,7 @@ impl Default for Ui {
 pub enum Source {
     /// 用户给的 `--config`
     Explicit(PathBuf),
-    /// `LAZYSOP_CONFIG`
+    /// `SECRETS_MANIFEST` / `LAZYSOP_CONFIG`
     Env(PathBuf),
     /// XDG 默认位置
     Default(PathBuf),
@@ -171,7 +171,9 @@ impl Source {
     pub fn hint(&self) -> String {
         match self {
             Source::Missing => {
-                "没有配置文件，使用内置默认值（$XDG_CONFIG_HOME/lazysop/config.toml）".into()
+                "没有配置文件（$XDG_CONFIG_HOME/lazysop/config.toml 或 ~/secrets/manifest.toml），\
+                 使用内置默认值"
+                    .into()
             }
             other => format!("配置：{}", other.path().unwrap_or(Path::new("?")).display()),
         }
@@ -193,17 +195,44 @@ pub fn default_path() -> PathBuf {
     base.join("lazysop").join("config.toml")
 }
 
+/// 约定：XDG 位置没有配置时，去 `~/secrets/manifest.toml` 找。
+/// `SECRETS_MANIFEST` 可以改路径；`-c/--config` 优先级最高。
+pub fn manifest_path() -> PathBuf {
+    if let Some(p) = std::env::var_os("SECRETS_MANIFEST") {
+        return PathBuf::from(p);
+    }
+    std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default()
+        .join("secrets")
+        .join("manifest.toml")
+}
+
 pub fn load(explicit: Option<PathBuf>) -> Loaded {
     let (source, text) = if let Some(p) = explicit {
         let t = std::fs::read_to_string(&p).ok();
         (Source::Explicit(p), t)
+    } else if let Some(p) = std::env::var_os("SECRETS_MANIFEST").map(PathBuf::from) {
+        let t = std::fs::read_to_string(&p).ok();
+        (Source::Env(p), t)
     } else if let Some(p) = std::env::var_os("LAZYSOP_CONFIG").map(PathBuf::from) {
         let t = std::fs::read_to_string(&p).ok();
         (Source::Env(p), t)
     } else {
         let p = default_path();
         let t = std::fs::read_to_string(&p).ok();
-        (Source::Default(p), t)
+        if t.is_some() {
+            (Source::Default(p), t)
+        } else {
+            // XDG 没配过时回退到独立 secrets 目录的 manifest
+            let m = manifest_path();
+            let t = std::fs::read_to_string(&m).ok();
+            if t.is_some() {
+                (Source::Default(m), t)
+            } else {
+                (Source::Default(p), None)
+            }
+        }
     };
 
     let mut problems = Vec::new();

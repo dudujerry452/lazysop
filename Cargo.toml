@@ -15,6 +15,11 @@ path = "src/lib.rs"
 name = "lazysop"
 path = "src/main.rs"
 
+# shell 按需解密：和 TUI 读同一份 manifest（src/bin/sk.rs）
+[[bin]]
+name = "sk"
+path = "src/bin/sk.rs"
+
 [dependencies]
 anyhow = "1"
 crossterm = "0.29"

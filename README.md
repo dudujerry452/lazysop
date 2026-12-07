@@ -42,6 +42,21 @@ nix fmt                     # nixfmt / rustfmt / taplo
 外部命令（`sops`、`ssh-to-age`、`wl-copy`、`git`）在启动时探测、缺失即降级（需求书 §10），
 所以打包时**不**用 `wrapProgram` 固定 PATH —— 开发 shell 里的版本只为方便手测。
 
+## 命令行取一个值（`sk`）
+
+TUI 是交互入口；shell 里要的是 `export X="$(sk KEY)"`。`sk` 和 TUI 是同一个包里的两个
+二进制，读**同一份 manifest**（就是 TUI 的配置文件，没有第二套格式）：
+
+```bash
+sk --list                 # 只列键名，不解密、不需要身份
+sk anthropic_api_key      # 裸值到 stdout（无尾随换行，适合 $(...)）
+```
+
+manifest 的查找顺序：`-c/--config` → `$SECRETS_MANIFEST` → `$LAZYSOP_CONFIG` →
+`$XDG_CONFIG_HOME/lazysop/config.toml` → `~/secrets/manifest.toml`。
+推荐把密文和 manifest 放在仓库外（例如 `~/secrets/`），`~/nixos` 只认识 TUI 的包，
+不再生成配置、也不负责开机解密（需求书 C2 的延伸）。
+
 ## 三条最容易被违反的约束
 
 1. **零仓库耦合**：TUI 只认「一个 sops 文件 + 一份配置」，不认识 `~/nixos` / flake / NixOS。

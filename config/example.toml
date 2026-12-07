@@ -1,7 +1,9 @@
 # lazysop 配置样例（需求书 §6）
 #
-# 真实文件由外部生成，TUI 只读不写（C2）：
+# 真实文件由外部生成或手写，TUI 只读不写（C2）：
 #   $XDG_CONFIG_HOME/lazysop/config.toml  (默认 ~/.config/lazysop/config.toml)
+# 也可以放在密文旁边当 manifest，例如 ~/secrets/manifest.toml；
+# `sk` 也读同一份文件（查找顺序见 README）。
 # 这份样例是给开发和手测用的，路径按自己的仓库改；不要提交真实路径以外的私密内容。
 
 [sops]
