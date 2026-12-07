@@ -326,6 +326,8 @@ pub struct App {
     pub status: String,
     pub status_kind: StatusKind,
     pub last_activate: Option<(String, bool)>,
+    /// 正在跑的 shell/git 命令：状态栏画一个转圈，避免“按了没反应”。
+    pub busy: Option<(String, std::time::Instant)>,
     pub git_dirty: bool,
     pub quit: bool,
     /// 剪贴板还有多久自动清空（INV-5 的可视化）
@@ -380,6 +382,7 @@ impl App {
             status: String::new(),
             status_kind: StatusKind::Info,
             last_activate: None,
+            busy: None,
             git_dirty: false,
             quit: false,
             clipboard_until: None,
@@ -662,6 +665,7 @@ impl App {
                     masked_stdout,
                     masked_stderr,
                 } => {
+                    self.busy = None;
                     self.push_log(
                         &title,
                         &argv,
@@ -1842,6 +1846,7 @@ impl App {
         let masker = self.masker.clone();
         let tx = self.tx.clone();
         let title = title.to_string();
+        self.busy = Some((title.clone(), std::time::Instant::now()));
         // `git push` 走 SSH 时需要 agent；只给用户 shell 命令，不给 sops/身份子进程。
         let ssh_auth = std::env::var("SSH_AUTH_SOCK").ok();
         std::thread::spawn(move || {

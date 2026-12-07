@@ -589,3 +589,17 @@ fn short_path_uses_home_prefix() {
     assert_eq!(ui::short_path(&p), "~/x/y");
     assert_eq!(ui::short_path(Path::new("/nope/z")), "/nope/z");
 }
+
+#[test]
+fn busy_spinner_is_visible_while_a_command_runs() {
+    let fx = Fixture::new("busy");
+    let mut app = fx.app();
+    app.busy = Some(("git push".into(), std::time::Instant::now()));
+    let screen = render(&mut app, 120, 34);
+
+    assert!(has(&screen, "git push…"), "状态栏没有命令标签：\n{screen}");
+    assert!(
+        screen.chars().any(|c| "⠋⠙⠹⠸⠼⠴⠦⠧".contains(c)),
+        "状态栏没有转圈：\n{screen}"
+    );
+}

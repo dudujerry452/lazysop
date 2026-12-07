@@ -3,6 +3,8 @@
 //! 视觉语言跟 lazygit 对齐：细边框、青色标题、反显选中行、底下一行快捷键提示条。
 //! 颜色集中在 `theme` 里，一处改全改。
 
+use std::time::Instant;
+
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -147,21 +149,26 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
         width,
     );
 
-    let mut l3: Vec<Span> = vec![
-        Span::styled("git ", Theme::label()),
-        Span::styled(
-            if app.tools.git {
-                if app.git_dirty { "dirty" } else { "clean" }
-            } else {
-                "n/a"
-            },
-            Style::default().fg(if app.git_dirty {
-                Theme::WARN
-            } else {
-                Theme::DIM
-            }),
-        ),
-    ];
+    let mut l3: Vec<Span> = Vec::new();
+    if let Some((label, since)) = &app.busy {
+        l3.push(Span::styled(
+            format!("{} {label}…  ", spinner(since)),
+            Style::default().fg(Theme::INFO),
+        ));
+    }
+    l3.push(Span::styled("git ", Theme::label()));
+    l3.push(Span::styled(
+        if app.tools.git {
+            if app.git_dirty { "dirty" } else { "clean" }
+        } else {
+            "n/a"
+        },
+        Style::default().fg(if app.git_dirty {
+            Theme::WARN
+        } else {
+            Theme::DIM
+        }),
+    ));
     if let Some((t, ok)) = &app.last_activate {
         l3.push(Span::styled("   activate ", Theme::label()));
         l3.push(Span::styled(
@@ -203,6 +210,12 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
         Line::from(truncate_spans(l3, width)),
     ];
     f.render_widget(Paragraph::new(Text::from(lines)), area);
+}
+
+/// 状态栏的“还在跑”转圈；按时间取帧，draw 循环本身就在 120ms 刷。
+fn spinner(since: &Instant) -> &'static str {
+    const FRAMES: [&str; 8] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧"];
+    FRAMES[(since.elapsed().as_millis() / 120) as usize % FRAMES.len()]
 }
 
 /// 把一段右对齐的信息塞进同一行（放不下就不放）
