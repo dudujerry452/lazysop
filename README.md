@@ -138,7 +138,7 @@ M1–M6 已实现（不是骨架，能对真实 secrets 文件跑）：
    哪怕文件路径是绝对的、文件所在目录里也有 `.sops.yaml`）。
    `workdir` 因此仍然必须是仓库根：`updatekeys`、`git`（status/diff/log/show）、
    `audit.command`（脚本自己跑 `git rev-parse` 等）、
-   `activate.command`、`:` shell 都以它为 cwd。
+   `activate.command`、`:` shell、`c`/`p` 都以它为 cwd。
 
 ### 审计面板是什么
 
@@ -165,10 +165,13 @@ lazysop 只负责：在 `workdir` 下跑它、把 stdout 按 `✓ / ✗ / - / ==
 
 TUI 里按 `?`。键位表只有一份（`src/keymap.rs`），帮助弹窗和提示条都从它生成。
 
+Git：`c` 把工作区全部改动 `git add -A` 后提交（自动消息，不维护暂存区）；
+`p` 推当前分支（`git push`）。
+
 ## 测试
 
 ```bash
-cargo test                     # 82 个：60 单测 + 15 渲染 + 7 端到端（缺 sops 时自动跳过）
+cargo test                     # 101 个：70 单测 + 3 sk + 7 端到端 + 21 渲染（缺 sops 时自动跳过）
 cargo test --test ui_render    # 只跑渲染层（TestBackend，不需要终端/密钥）
 just e2e                       # 真的调 sops：在 /dev/shm 建临时仓库跑 set/unset/rotate/三态
 ```

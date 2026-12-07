@@ -7,6 +7,19 @@ use std::path::Path;
 
 use crate::proc::Cmd;
 
+/// 工作区有没有任何改动（包括未跟踪文件）。`c` 用它决定要不要提交。
+pub fn has_changes(workdir: &Path) -> bool {
+    let out = Cmd::new("git")
+        .cwd(workdir)
+        .args(["status", "--porcelain"])
+        .timeout(std::time::Duration::from_secs(15))
+        .run();
+    match out {
+        Ok(o) => o.ok() && !o.stdout.trim().is_empty(),
+        Err(_) => false,
+    }
+}
+
 pub fn dirty(workdir: &Path, rel: &str) -> bool {
     let out = Cmd::new("git")
         .cwd(workdir)
@@ -57,6 +70,22 @@ mod tests {
                 "init",
             ])
             .run();
+    }
+
+    #[test]
+    fn has_changes_sees_untracked_and_modified() {
+        let Some(dir) = temp_repo("changes") else {
+            return;
+        };
+        assert!(!has_changes(&dir), "空仓库应该是 clean");
+        std::fs::write(dir.join("new.txt"), "x").unwrap();
+        assert!(has_changes(&dir), "未跟踪文件也算改动");
+        commit(&dir);
+        assert!(!has_changes(&dir), "提交后应该 clean");
+        std::fs::write(dir.join("new.txt"), "y").unwrap();
+        assert!(has_changes(&dir), "修改也算改动");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

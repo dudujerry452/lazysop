@@ -345,6 +345,7 @@ reveal_requires_confirm = true        # 显示明文前二次确认
 - **FR-50** 键位/主题配置热重载。
 - **FR-51** 自定义命令（对齐 lazygit 的 `customCommands`）。
 - **FR-52** 每次刷新后计算"漂移摘要"（比如列表里出现新键但 audit 报未声明 → 状态区显示 `!1`）。
+- **FR-53** `c` 把工作区全部改动 `git add -A` 后提交（自动消息，不维护暂存区）；`p` 推当前分支，没有 upstream 时 `git push -u origin HEAD`。
 
 ---
 

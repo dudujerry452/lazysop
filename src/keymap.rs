@@ -38,6 +38,8 @@ pub enum Action {
     Quit,
     RefreshAll,
     Shell,
+    GitCommit,
+    GitPush,
     ToggleCommandLog,
     ScreenMode(bool),
     FocusMain,
@@ -126,6 +128,12 @@ pub static SECTIONS: &[Section] = &[
             b(&["<c-c>"], "退出", Action::Quit),
             b(&["R"], "重新判定全部状态", Action::RefreshAll),
             b(&[":"], "执行 shell 命令", Action::Shell),
+            b(
+                &["c"],
+                "提交全部改动（git add -A + 自动消息，不维护暂存区）",
+                Action::GitCommit,
+            ),
+            b(&["p"], "推送当前分支（git push）", Action::GitPush),
             b(&["@"], "显示 / 隐藏命令日志", Action::ToggleCommandLog),
             b(
                 &["+"],

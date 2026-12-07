@@ -678,6 +678,9 @@ impl App {
                     .chain(out.stderr_tail(8))
                     .chain(masked_stdout.lines().take(40).map(|s| s.to_string()))
                     .collect();
+                    if title == "git commit" && out.ok() {
+                        self.refresh_git();
+                    }
                     self.mode = Mode::Message {
                         title: format!(": {title}"),
                         body,
@@ -1153,6 +1156,8 @@ impl App {
             Action::Snippet => self.show_snippet(),
             Action::Danger => self.mode = self.danger_menu(),
             Action::Activate => self.request_activate(),
+            Action::GitCommit => self.request_git_commit(),
+            Action::GitPush => self.request_git_push(),
             Action::ToggleNote => {
                 self.main.reveal = !self.main.reveal;
                 if !self.main.reveal {
@@ -1562,6 +1567,40 @@ impl App {
         }
     }
 
+    fn request_git_commit(&mut self) {
+        if !self.tools.git {
+            self.status_err("找不到 git");
+            return;
+        }
+        if !gitx::has_changes(&self.cfg.workdir()) {
+            self.status_ok("没有需要提交的改动");
+            return;
+        }
+        self.run_shell_command_titled(
+            "git add -A && git commit -m \"chore(secrets): update $(date -Iseconds)\"".into(),
+            "git commit",
+        );
+    }
+
+    fn request_git_push(&mut self) {
+        if !self.tools.git {
+            self.status_err("找不到 git");
+            return;
+        }
+        if gitx::has_changes(&self.cfg.workdir()) {
+            self.status_warn("有未提交改动；push 只推已有提交（先按 c）");
+        }
+        self.run_shell_command_titled(
+            "if git rev-parse --abbrev-ref --symbolic-full-name '@{u}' >/dev/null 2>&1; then \
+                 git push; \
+             else \
+                 git push -u origin HEAD; \
+             fi"
+            .into(),
+            "git push",
+        );
+    }
+
     fn request_open_editor(&mut self) {
         self.confirm(
             "用 $EDITOR 打开 sops 文件？",
@@ -1795,15 +1834,24 @@ impl App {
     }
 
     fn run_shell_command(&mut self, cmdline: String) {
+        self.run_shell_command_titled(cmdline, "shell");
+    }
+
+    fn run_shell_command_titled(&mut self, cmdline: String, title: &str) {
         let wd = self.cfg.workdir();
         let masker = self.masker.clone();
         let tx = self.tx.clone();
-        let title = "shell".to_string();
+        let title = title.to_string();
+        // `git push` 走 SSH 时需要 agent；只给用户 shell 命令，不给 sops/身份子进程。
+        let ssh_auth = std::env::var("SSH_AUTH_SOCK").ok();
         std::thread::spawn(move || {
-            let out = Cmd::shell(&cmdline)
+            let mut cmd = Cmd::shell(&cmdline)
                 .cwd(&wd)
-                .timeout(std::time::Duration::from_secs(300))
-                .run();
+                .timeout(std::time::Duration::from_secs(300));
+            if let Some(sock) = ssh_auth {
+                cmd = cmd.env("SSH_AUTH_SOCK", sock);
+            }
+            let out = cmd.run();
             let out = match out {
                 Ok(o) => o,
                 Err(e) => Out {
